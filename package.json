@@ -1,0 +1,67 @@
+{
+  "name": "tweenwave",
+  "productName": "Tweenwave",
+  "version": "1.0.3",
+  "description": "Make one short Wan 2.2 clip between two images, on your own computer.",
+  "main": "main.js",
+  "author": "Section 9",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/plan.test.js",
+    "dist:linux": "electron-builder --linux AppImage",
+    "dist:win": "electron-builder --win zip"
+  },
+  "dependencies": {
+    "mp4-muxer": "5.2.2",
+    "webm-muxer": "5.1.4"
+  },
+  "devDependencies": {
+    "electron": "39.2.0",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "io.section9agent.tweenwave",
+    "productName": "Tweenwave",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "node_modules/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "engine/**/*"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Video",
+      "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "engine/linux",
+          "to": "engine"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false,
+      "extraResources": [
+        {
+          "from": "engine/win",
+          "to": "engine"
+        }
+      ]
+    },
+    "publish": null
+  }
+}

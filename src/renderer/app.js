@@ -1,0 +1,468 @@
+import { encodeVideo, bitmapFromBytes } from './encode.js';
+
+const P = window.TWPlan;
+const $ = id => document.getElementById(id);
+const tw = window.tw;
+
+const state = { start: null, end: null, busy: false, lastResult: null, status: null, piece: { index: 0, count: 1 } };
+const fileUrl = p => 'file:///' + p.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:');
+
+// ---------- tabs ----------
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+  if (name === 'setup') refreshStatus();
+  if (name === 'history') renderHistory();
+}
+
+// ---------- image slots ----------
+async function setImage(which, p) {
+  try {
+    const info = await tw.imageInfo(p);
+    state[which] = info;
+    const box = $(which === 'start' ? 'dropStart' : 'dropEnd');
+    $(which === 'start' ? 'startThumb' : 'endThumb').src = info.thumb;
+    box.classList.add('has');
+    box.title = `${info.name} · ${info.width}×${info.height}`;
+    updateLabels();
+  } catch (e) { showError(e.message); }
+}
+function clearImage(which) {
+  state[which] = null;
+  const box = $(which === 'start' ? 'dropStart' : 'dropEnd');
+  box.classList.remove('has');
+  $(which === 'start' ? 'startThumb' : 'endThumb').removeAttribute('src');
+  updateLabels();
+}
+for (const [which, id] of [['start', 'dropStart'], ['end', 'dropEnd']]) {
+  const box = $(id);
+  box.addEventListener('click', async e => {
+    if (e.target.classList.contains('clear')) return;
+    const p = await tw.pickImage(); if (p) setImage(which, p);
+  });
+  box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('over'); });
+  box.addEventListener('dragleave', () => box.classList.remove('over'));
+  box.addEventListener('drop', e => {
+    e.preventDefault(); box.classList.remove('over');
+    const f = e.dataTransfer.files[0];
+    if (f) setImage(which, tw.pathForFile(f));
+  });
+}
+$('clearStart').addEventListener('click', () => clearImage('start'));
+$('clearEnd').addEventListener('click', () => clearImage('end'));
+$('swap').addEventListener('click', async () => {
+  const s = state.start?.path, e = state.end?.path;
+  clearImage('start'); clearImage('end');
+  if (e) await setImage('start', e);
+  if (s) await setImage('end', s);
+});
+
+// ---------- form ----------
+const FIELDS = ['animation', 'onTwos', 'lowMem', 'prompt', 'seconds', 'quality', 'tier', 'shape', 'fps', 'longMode', 'seed', 'steps', 'cfg', 'shift', 'decoder',
+  'device', 'maxVram', 'maxPiece', 'offload', 'textOnCpu', 'vaeTiling', 'flashAttn', 'keepPieces', 'negative', 'extraArgs'];
+function saveForm() {
+  const data = {};
+  for (const f of FIELDS) { const el = $(f); data[f] = el.type === 'checkbox' ? el.checked : el.value; }
+  data.formVersion = 3;
+  localStorage.setItem('tw-form', JSON.stringify(data));
+}
+function loadForm() {
+  $('negative').value = P.DEFAULT_NEGATIVE;
+  try {
+    const data = JSON.parse(localStorage.getItem('tw-form') || '{}');
+    // Sizes remembered from older versions were too small for the model.
+    if (data.formVersion !== 3) { delete data.tier; delete data.seconds; }
+    for (const f of FIELDS) if (f in data) { const el = $(f); if (el.type === 'checkbox') el.checked = data[f]; else el.value = data[f]; }
+  } catch (_) {}
+  $('secondsNum').value = $('seconds').value;
+}
+function applyQuality() {
+  const q = P.QUALITY[$('quality').value];
+  $('steps').value = q.steps; $('cfg').value = q.cfg; $('shift').value = q.shift;
+}
+$('quality').addEventListener('change', () => { applyQuality(); updateLabels(); saveForm(); });
+$('seconds').addEventListener('input', () => { $('secondsNum').value = $('seconds').value; updateLabels(); });
+$('secondsNum').addEventListener('change', () => {
+  const v = Math.min(15, Math.max(0.5, Number($('secondsNum').value) || 5));
+  $('secondsNum').value = v; $('seconds').value = v; updateLabels(); saveForm();
+});
+$('dice').addEventListener('click', () => { $('seed').value = -1; saveForm(); });
+document.querySelectorAll('#tab-make input, #tab-make select, #tab-make textarea').forEach(el => el.addEventListener('change', () => { updateLabels(); saveForm(); }));
+
+function currentSize() {
+  return P.pickSize($('tier').value, $('shape').value, state.start?.width, state.start?.height);
+}
+function updateLabels() {
+  // Low-memory mode sets these two itself.
+  for (const id of ['offload', 'flashAttn']) $(id).disabled = $('lowMem').checked;
+  const fps = Number($('fps').value);
+  const frames = P.framesFor($('seconds').value, fps);
+  const secs = P.secondsFor(frames, fps);
+  $('secLabel').textContent = `${secs.toFixed(2).replace(/0$/, '')} s`;
+  const pieces = P.planPieces(frames, $('longMode').value, Number($('maxPiece').value));
+  const size = currentSize();
+  $('frameLabel').textContent = `${frames} frames · ${size.width}×${size.height}` + (pieces.length > 1 ? ` · ${pieces.length} pieces` : '');
+  $('go').disabled = state.busy || !state.start;
+  $('preview').disabled = state.busy || !state.start;
+  renderEstimate(frames, pieces, size);
+}
+
+// A rough time guess. After the first real clip it uses this computer's own speed.
+function renderEstimate(frames, pieces, size) {
+  const steps = Number($('steps').value) || 4;
+  const last = state.status?.lastSpeed;
+  let text = '';
+  if (last && last.seconds > 0) {
+    const [lw, lh] = last.size.split('x').map(Number);
+    const work = (f, w, h, s) => s * (f * w * h) * (1 + (f * w * h) / 4e7); // attention grows faster than size
+    const per = last.seconds / work(last.frames, lw, lh, last.steps);
+    const pieceWork = pieces.reduce((n, p) => n + work(p.frames, size.width, size.height, steps), 0);
+    const guess = Math.round(per * pieceWork / 60);
+    text = `Rough guess from your last clip: about ${guess < 1 ? 'a minute' : guess + ' minutes'}.`;
+  } else {
+    text = 'First clip: built-in graphics like the Vivobook\'s Vega 7 or the Steam Deck are slow at this. A 2-second clip at 720p with Turbo can take tens of minutes, and Standard much longer. A 1-second, 720p Turbo test is a good first run.';
+  }
+  if (!state.start) text = 'Pick a start image to begin.';
+  const need = stillNeeded();
+  if (need.length) text = `Setup isn't finished. Still needed: ${need.join(', ')}.`;
+  $('estimate').textContent = text;
+}
+
+// ---------- making a clip ----------
+function buildRequest() {
+  const size = currentSize();
+  let seed = Number($('seed').value);
+  if (!Number.isFinite(seed) || seed < 0) seed = Math.floor(Math.random() * 2147483000);
+  return {
+    startImage: state.start.path, endImage: state.end ? state.end.path : null,
+    prompt: $('prompt').value.trim(), negative: $('negative').value.trim(),
+    seconds: Number($('seconds').value), fps: Number($('fps').value), width: size.width, height: size.height,
+    quality: $('quality').value, steps: Number($('steps').value), cfg: Number($('cfg').value), shift: $('shift').value.trim(),
+    sampler: 'euler', seed, longMode: $('longMode').value, maxPieceFrames: Number($('maxPiece').value),
+    decoder: $('decoder').value, device: $('device').value, maxVram: $('maxVram').value ? Number($('maxVram').value) : 0,
+    offload: $('offload').checked, textOnCpu: $('textOnCpu').checked, vaeTiling: $('vaeTiling').checked,
+    animation: $('animation').checked, onTwos: $('onTwos').checked, lowMem: $('lowMem').checked, flashAttn: $('flashAttn').checked, keepPieces: $('keepPieces').checked, extraArgs: $('extraArgs').value
+  };
+}
+
+function setBusy(b) {
+  state.busy = b;
+  $('stop').hidden = !b; $('go').hidden = b; $('preview').hidden = b;
+  $('progressBox').hidden = !b;
+  updateLabels();
+}
+function showError(msg, toSetup) {
+  const e = $('errorBox');
+  // Drop Electron's wrapper text if an error ever comes through raw.
+  e.textContent = String(msg || '').replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
+  if (toSetup) {
+    const b = document.createElement('button');
+    b.className = 'ghost to-setup'; b.textContent = 'Open Setup';
+    b.onclick = () => { showError(''); showTab('setup'); };
+    e.append(document.createElement('br'), b);
+  }
+  e.hidden = !msg;
+}
+// The files a clip needs that aren't there yet, by short name.
+function stillNeeded() {
+  const s = state.status;
+  if (!s) return [];
+  const model = $('quality').value === 'standard' ? 'standard' : 'turbo';
+  const names = { [model]: 'the Wan model', textEncoder: 'the text reader', vae: 'the Wan 2.2 VAE' };
+  if ($('decoder').value === 'tiny') names.tae = 'the tiny decoder';
+  return Object.keys(names).filter(k => !s.slots[k].ok).map(k => names[k]);
+}
+function setProgress(frac, phase) {
+  $('barFill').style.width = `${Math.max(0, Math.min(1, frac)) * 100}%`;
+  if (phase) $('phase').textContent = phase;
+}
+let started = 0;
+function fmt(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+
+tw.onJob(({ type, data }) => {
+  if (type === 'log') {
+    const pre = $('log');
+    pre.textContent = (pre.textContent + data).slice(-30000);
+    pre.scrollTop = pre.scrollHeight;
+  } else if (type === 'plan') {
+    state.piece = { index: 0, count: data.pieces.length };
+  } else if (type === 'piece') {
+    state.piece = { index: data.index, count: data.count };
+    $('pieceLabel').textContent = data.count > 1 ? `Piece ${data.index + 1} of ${data.count} (${data.frames} frames)` : `${data.frames} frames`;
+    setProgress(data.index / data.count);
+  } else if (type === 'phase') {
+    $('phase').textContent = data.phase;
+  } else if (type === 'step') {
+    const { index, count } = state.piece;
+    const within = data.total ? data.step / data.total : 0;
+    setProgress((index + within * 0.85) / count, 'Making frames');
+    $('stepLabel').textContent = `Step ${data.step} of ${data.total} · ${data.secPerStep.toFixed(1)} s per step`;
+    const left = (data.total - data.step) * data.secPerStep + (count - index - 1) * data.total * data.secPerStep;
+    $('eta').textContent = `about ${fmt(left)} left in sampling`;
+  }
+});
+setInterval(() => { if (state.busy && started) $('phase').title = `Running for ${fmt((Date.now() - started) / 1000)}`; }, 1000);
+
+$('go').addEventListener('click', async () => {
+  if (!state.start) return;
+  showError(''); $('resultBox').hidden = true; $('log').textContent = ''; $('eta').textContent = ''; $('stepLabel').textContent = ''; $('pieceLabel').textContent = '';
+  const req = buildRequest();
+  setBusy(true); started = Date.now(); setProgress(0, 'Starting');
+  try {
+    const r = await tw.start(req);
+    if (!r.ok) {
+      if (r.cancelled) showError('Stopped.');
+      else if (r.setup) showError(r.error, true);
+      else showError(friendlyError(r));
+      return;
+    }
+    setProgress(0.9, 'Making the video file');
+    const video = await framesToVideo(r.frames, req.width, req.height, req.fps, r.jobDir, req.onTwos);
+    setProgress(1, 'Done');
+    state.lastResult = { ...r, video };
+    showResult(r, video, req);
+  } catch (e) {
+    showError(e.message || String(e));
+  } finally {
+    setBusy(false);
+  }
+});
+$('stop').addEventListener('click', () => tw.cancel());
+
+function friendlyError(r) {
+  let msg = r.error || 'Something went wrong.';
+  if (r.memory) msg = P.memoryMessage(r.stage, $('lowMem').checked) + '\n\n' + msg;
+  if (r.tail) msg += '\n\nLast lines from the engine:\n' + r.tail;
+  if (r.jobDir) msg += `\n\nFull log: ${r.jobDir}`;
+  return msg;
+}
+
+async function framesToVideo(frames, width, height, fps, dir, onTwos) {
+  const out = await encodeVideo({
+    count: frames.length, width, height, fps,
+    getFrame: async i => bitmapFromBytes(await tw.readFile(frames[P.shownFrame(i, onTwos)])),
+    onProgress: (i, n) => setProgress(0.9 + 0.1 * (i / n), `Making the video file (${i}/${n})`)
+  });
+  const sep = dir.includes('\\') ? '\\' : '/';
+  return tw.writeFile(`${dir}${sep}clip.${out.ext}`, out.bytes);
+}
+
+function play(path) {
+  const v = $('player');
+  v.src = fileUrl(path) + '?t=' + Date.now();
+  $('player').parentElement.classList.add('playing');
+  v.play().catch(() => {});
+}
+
+function showResult(r, video, req) {
+  play(video);
+  const info = r.info;
+  $('resultText').innerHTML = '';
+  const t = document.createElement('div');
+  t.textContent = `Done in ${fmt(info.renderSeconds)}. ${info.framesMade} frames, ${info.seconds.toFixed(2)} s at ${info.fps} fps, ${info.width}×${info.height}, seed ${info.seed}. The PNG frames and settings are saved next to the video.`;
+  $('resultText').appendChild(t);
+  $('resultBox').hidden = false;
+  $('openFolder').onclick = () => tw.show(video);
+  $('saveAs').onclick = () => tw.saveAs(video);
+  $('useLast').hidden = !r.frames?.length;
+  $('useLast').onclick = async () => {
+    await setImage('start', r.frames[r.frames.length - 1]);
+    clearImage('end');
+    showTab('make');
+  };
+  tw.status().then(s => { state.status = s; updateLabels(); });
+}
+
+// Quick preview: a plain cross-fade with the same timing. No AI, takes seconds.
+$('preview').addEventListener('click', async () => {
+  if (!state.start) return;
+  showError('');
+  const req = buildRequest();
+  setBusy(true); setProgress(0, 'Making a quick preview');
+  try {
+    const { start, end } = await tw.previewPrep(req);
+    const a = await bitmapFromBytes(await tw.readFile(start));
+    const b = end ? await bitmapFromBytes(await tw.readFile(end)) : null;
+    const frames = P.framesFor(req.seconds, req.fps);
+    const c = new OffscreenCanvas(req.width, req.height);
+    const ctx = c.getContext('2d');
+    const out = await encodeVideo({
+      count: frames, width: req.width, height: req.height, fps: req.fps,
+      getFrame: async i => {
+        const t = i / (frames - 1);
+        const ease = t * t * (3 - 2 * t);
+        ctx.globalAlpha = 1; ctx.drawImage(a, 0, 0);
+        if (b) { ctx.globalAlpha = ease; ctx.drawImage(b, 0, 0); }
+        else { const z = 1 + 0.08 * ease; ctx.globalAlpha = 1; ctx.drawImage(a, (req.width - req.width * z) / 2, (req.height - req.height * z) / 2, req.width * z, req.height * z); }
+        ctx.globalAlpha = 1;
+        return c;
+      },
+      onProgress: (i, n) => setProgress(i / n, `Making a quick preview (${i}/${n})`)
+    });
+    const target = await tw.previewOutputPath(`preview-${Date.now()}.${out.ext}`);
+    const saved = await tw.writeFile(target, out.bytes);
+    play(saved);
+    $('resultText').textContent = `Quick preview: a plain cross-fade, ${frames} frames at ${req.fps} fps. This only checks the timing; the real clip comes from Make the clip.`;
+    $('resultBox').hidden = false;
+    $('openFolder').onclick = () => tw.show(saved);
+    $('saveAs').onclick = () => tw.saveAs(saved);
+    $('useLast').hidden = true;
+  } catch (e) { showError(e.message || String(e)); }
+  finally { setBusy(false); }
+});
+
+// ---------- setup ----------
+const SLOT_ORDER = ['turbo', 'standard', 'textEncoder', 'vae', 'tae'];
+const REQUIRED_NOTE = { turbo: 'Needed for Turbo', standard: 'Optional, for Standard', textEncoder: 'Needed', vae: 'Needed', tae: 'Needed for the Tiny decoder' };
+const gb = b => (b / 1073741824).toFixed(2) + ' GB';
+
+async function refreshStatus() {
+  const s = await tw.status();
+  state.status = s;
+  renderSetup(s);
+}
+
+function renderSetup(s) {
+  state.status = s;
+  $('quant').value = s.quant; $('teQuant').value = s.teQuant;
+  $('modelsDir').textContent = s.modelsDir; $('outputDir').textContent = s.outputDir;
+  const eng = $('slot-engine');
+  eng.innerHTML = '';
+  eng.append(slotRow({
+    ok: s.engine.ok, name: 'stable-diffusion.cpp (Vulkan)',
+    sub: (s.engine.bundled ? 'Comes with Tweenwave: ' : 'Your own copy: ') + s.engine.path,
+    buttons: [['Use a different sd-cli', () => tw.pickFile('engine').then(renderSetup)], ...(s.engine.bundled ? [] : [['Use the built-in one', () => tw.forget('engine').then(renderSetup)]])]
+  }));
+  const box = $('slots');
+  box.innerHTML = '';
+  for (const key of SLOT_ORDER) {
+    const sl = s.slots[key];
+    const size = s.sizes[key];
+    const est = typeof size === 'number' ? size : size[key === 'textEncoder' ? s.teQuant : s.quant];
+    const d = sl.dl;
+    let sub = sl.ok ? `${sl.path} · ${gb(sl.size)}` : `${REQUIRED_NOTE[key]} · about ${est} GB · ${sl.license}`;
+    let buttons = sl.ok
+      ? [['Use a different file', () => tw.pickFile(key).then(renderSetup)], ['Forget', () => tw.forget(key).then(renderSetup)]]
+      : [['Download', () => startDownload(key)], ['I already have it', () => tw.pickFile(key).then(renderSetup)]];
+    // A download in progress or a failure has to survive the list being redrawn.
+    if (d && d.active) {
+      sub = progressText(d);
+      buttons = [['Pause', () => tw.cancelDownload(key)]];
+    } else if (!sl.ok && d && d.error) {
+      sub = d.error;
+      buttons[0][0] = d.paused ? 'Resume' : 'Try again';
+    } else if (!sl.ok && sl.partial) {
+      sub = `Partly downloaded (${gb(sl.partial)}). Press Resume to carry on.`;
+      buttons[0][0] = 'Resume';
+    }
+    const row = slotRow({ key, ok: sl.ok, name: sl.label, sub, buttons });
+    if (d && d.active) showBar(row, d);
+    else if (!sl.ok && d && d.error && !d.paused) row.querySelector('.path').classList.add('err');
+    box.append(row);
+  }
+  const ready = s.engine.ok && s.slots.textEncoder.ok && s.slots.vae.ok && (s.slots.turbo.ok || s.slots.standard.ok);
+  $('setupDot').classList.toggle('ok', ready);
+  updateLabels();
+}
+
+function progressText(d) {
+  if (!d.got && !d.total) return 'Finding the file';
+  return d.total ? `Downloading: ${gb(d.got)} of ${gb(d.total)} (${Math.floor(100 * d.got / d.total)}%)` : `Downloading: ${gb(d.got)}`;
+}
+function showBar(row, d) {
+  const bar = row.querySelector('.bar');
+  bar.hidden = false;
+  bar.firstChild.style.width = `${d.total ? (100 * d.got) / d.total : 0}%`;
+}
+
+function slotRow({ key, ok, name, sub, buttons }) {
+  const row = document.createElement('div');
+  row.className = 'slot';
+  if (key) row.id = 'slot-' + key;
+  const icon = document.createElement('div');
+  icon.className = ok ? 'ok' : 'no'; icon.textContent = ok ? '✔' : '●';
+  const mid = document.createElement('div');
+  const n = document.createElement('div'); n.className = 'name'; n.textContent = name;
+  const p = document.createElement('div'); p.className = 'path'; p.textContent = sub;
+  const bar = document.createElement('div'); bar.className = 'bar'; bar.hidden = true; bar.append(document.createElement('div'));
+  mid.append(n, p, bar);
+  const btns = document.createElement('div'); btns.className = 'btns';
+  for (const [label, fn] of buttons) { const b = document.createElement('button'); b.className = 'ghost'; b.textContent = label; b.onclick = fn; btns.append(b); }
+  row.append(icon, mid, btns);
+  return row;
+}
+
+function startDownload(key) {
+  state.status.slots[key].dl = { active: true, got: 0, total: 0 };
+  renderSetup(state.status);
+  tw.download(key).then(renderSetup);
+}
+tw.onDownload(d => {
+  // The finished and failed cases are redrawn when tw.download() answers.
+  if (d.done || d.error || !state.status) return;
+  const sl = state.status.slots[d.key];
+  const starting = !sl.dl || !sl.dl.active;
+  sl.dl = { active: true, got: d.got, total: d.total };
+  const row = $('slot-' + d.key);
+  if (starting) return renderSetup(state.status);
+  if (!row) return;
+  row.querySelector('.path').textContent = progressText(sl.dl);
+  showBar(row, sl.dl);
+});
+$('quant').addEventListener('change', () => tw.setSettings({ quant: $('quant').value }).then(renderSetup));
+$('teQuant').addEventListener('change', () => tw.setSettings({ teQuant: $('teQuant').value }).then(renderSetup));
+document.querySelectorAll('[data-folder]').forEach(b => b.addEventListener('click', () => tw.pickFolder(b.dataset.folder).then(renderSetup)));
+$('checkEngine').addEventListener('click', async () => {
+  const out = $('engineOut');
+  out.hidden = false; out.textContent = 'Asking the engine…';
+  const r = await tw.checkEngine();
+  out.textContent = (r.ok ? '' : 'The engine could not start.\n') + r.text +
+    (r.ok && !/vulkan/i.test(r.text) ? '\n\nNo Vulkan device listed, so it would run on the processor only. Updating the graphics driver usually fixes this.' : '');
+});
+
+// ---------- history ----------
+async function renderHistory() {
+  const list = await tw.history();
+  const box = $('historyList');
+  box.innerHTML = '';
+  if (!list.length) { box.innerHTML = '<div class="empty">No clips yet.</div>'; return; }
+  for (const item of list) {
+    const card = document.createElement('div'); card.className = 'clip';
+    if (item.video) { const v = document.createElement('video'); v.src = fileUrl(item.video); v.controls = true; v.loop = true; v.preload = 'metadata'; card.append(v); }
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const b = document.createElement('b'); b.textContent = item.info.prompt || '(no prompt)';
+    const s = document.createElement('span');
+    s.textContent = `${(item.info.seconds || 0).toFixed(2)} s · ${item.info.width}×${item.info.height} · ${item.info.quality} · seed ${item.info.seed}` + (item.info.renderSeconds ? ` · took ${fmt(item.info.renderSeconds)}` : ' · not finished');
+    meta.append(b, s);
+    const act = document.createElement('div'); act.className = 'actions';
+    const open = document.createElement('button'); open.className = 'ghost'; open.textContent = 'Open folder'; open.onclick = () => tw.show(item.video || item.dir);
+    const again = document.createElement('button'); again.className = 'ghost'; again.textContent = 'Use these settings';
+    again.onclick = async () => {
+      const i = item.info;
+      $('prompt').value = i.prompt || ''; $('seconds').value = i.seconds; $('secondsNum').value = i.seconds; $('fps').value = i.fps;
+      $('quality').value = i.quality; $('steps').value = i.steps; $('cfg').value = i.cfg; $('shift').value = i.shift || ''; $('seed').value = i.seed;
+      if (i.startImage) await setImage('start', i.startImage).catch(() => {});
+      if (i.endImage) await setImage('end', i.endImage).catch(() => {}); else clearImage('end');
+      showTab('make'); saveForm();
+    };
+    act.append(open, again);
+    card.append(meta, act);
+    box.append(card);
+  }
+}
+
+// ---------- start ----------
+loadForm();
+if (!localStorage.getItem('tw-form')) applyQuality();
+refreshStatus().then(() => {
+  const s = state.status;
+  const ready = s.engine.ok && s.slots.textEncoder.ok && s.slots.vae.ok && (s.slots.turbo.ok || s.slots.standard.ok);
+  if (!ready) showTab('setup');
+});
+updateLabels();
+window.__tw = { state, setImage, framesToVideo, buildRequest, showTab, play };

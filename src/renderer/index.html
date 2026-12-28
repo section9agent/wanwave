@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: file:; media-src 'self' blob: file:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Tweenwave</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="sky"></div><div class="grid-floor"></div>
+<header>
+  <div class="logo"><span class="sun"></span><h1>TWEENWAVE</h1><small>Wan 2.2 clip maker</small></div>
+  <nav>
+    <button class="tab active" data-tab="make">Make a clip</button>
+    <button class="tab" data-tab="setup">Setup <span id="setupDot" class="dot"></span></button>
+    <button class="tab" data-tab="history">My clips</button>
+  </nav>
+</header>
+
+<main>
+<!-- MAKE -->
+<section id="tab-make" class="panel active">
+  <div class="cols">
+    <div class="col left">
+      <div class="frames">
+        <div class="drop" id="dropStart" tabindex="0">
+          <div class="drop-label">START IMAGE</div>
+          <img id="startThumb" alt="">
+          <div class="drop-hint">Drop a picture here or click to choose</div>
+          <button class="clear" id="clearStart" title="Remove">✕</button>
+        </div>
+        <button id="swap" class="swap" title="Swap start and end">⇄</button>
+        <div class="drop" id="dropEnd" tabindex="0">
+          <div class="drop-label">END IMAGE</div>
+          <img id="endThumb" alt="">
+          <div class="drop-hint">Drop a picture here or click to choose<br><em>(optional. This model wasn't built for end images, so leave it empty if the ending ghosts)</em></div>
+          <button class="clear" id="clearEnd" title="Remove">✕</button>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>What happens between them</span>
+        <textarea id="prompt" rows="3" placeholder="e.g. the fox turns its head to the right and smiles, the camera stays still"></textarea>
+      </label>
+
+      <div class="checks">
+        <label><input type="checkbox" id="animation" checked> 2D animation (keep it flat and hand-drawn)</label>
+        <label><input type="checkbox" id="onTwos"> Animate on twos (hold each drawing for 2 frames)</label>
+      </div>
+
+      <div class="row">
+        <label class="field grow">
+          <span>Length <b id="secLabel">2.0 s</b> <small id="frameLabel">33 frames</small></span>
+          <input type="range" id="seconds" min="0.5" max="15" step="0.25" value="2">
+        </label>
+        <label class="field small">
+          <span>Seconds</span>
+          <input type="number" id="secondsNum" min="0.5" max="15" step="0.25" value="2">
+        </label>
+      </div>
+
+      <div class="row">
+        <label class="field"><span>Model</span>
+          <select id="quality">
+            <option value="turbo">Turbo · 4 steps (fast)</option>
+            <option value="standard">Standard · 25 steps (slow)</option>
+          </select></label>
+        <label class="field"><span>Size</span>
+          <select id="tier">
+            <option value="720p" selected>720p (what the model was made for)</option>
+            <option value="480p">480p (faster, rougher)</option>
+            <option value="360p">360p (often garbled)</option>
+          </select></label>
+        <label class="field"><span>Shape</span>
+          <select id="shape">
+            <option value="auto">Match start image</option>
+            <option value="landscape">Wide</option>
+            <option value="portrait">Tall</option>
+            <option value="square">Square</option>
+          </select></label>
+        <label class="field"><span>Frame rate</span>
+          <select id="fps">
+            <option value="16" selected>16 fps</option>
+            <option value="24">24 fps</option>
+          </select></label>
+      </div>
+
+      <div class="row">
+        <label class="field grow"><span>Clips longer than 5 seconds</span>
+          <select id="longMode">
+            <option value="auto">Make it in 5-second pieces, last piece lands on the end image (steadier)</option>
+            <option value="single">Make it in one go (experimental past 7.5 s, needs more memory)</option>
+          </select></label>
+        <label class="field small"><span>Seed</span>
+          <div class="seed"><input type="number" id="seed" value="-1"><button id="dice" title="Random every time">🎲</button></div></label>
+      </div>
+
+      <details class="adv">
+        <summary>Advanced</summary>
+        <div class="row">
+          <label class="field"><span>Steps</span><input type="number" id="steps" min="1" max="60" value="4"></label>
+          <label class="field"><span>Guidance (CFG)</span><input type="number" id="cfg" min="1" max="12" step="0.5" value="1"></label>
+          <label class="field"><span>Flow shift</span><input type="text" id="shift" placeholder="auto"></label>
+          <label class="field"><span>Decoder</span>
+            <select id="decoder">
+              <option value="tiny">Tiny (fast, low memory)</option>
+              <option value="full">Full Wan VAE (best, more memory)</option>
+            </select></label>
+        </div>
+        <div class="row">
+          <label class="field"><span>Run on</span>
+            <select id="device">
+              <option value="gpu">Graphics (Vulkan)</option>
+              <option value="cpu">Processor only (very slow)</option>
+            </select></label>
+          <label class="field"><span>Graphics memory limit (GB)</span><input type="number" id="maxVram" min="0" step="0.5" placeholder="no limit"></label>
+          <label class="field"><span>Max piece length</span>
+            <select id="maxPiece">
+              <option value="81">5 s at 16 fps (81 frames)</option>
+              <option value="121">7.5 s at 16 fps (121 frames)</option>
+              <option value="49">3 s at 16 fps (49 frames, less memory)</option>
+            </select></label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="lowMem" checked> Low-memory mode (best for 16 GB or less)</label>
+          <label><input type="checkbox" id="offload" checked> Keep model in main memory between steps (saves graphics memory)</label>
+          <label><input type="checkbox" id="textOnCpu" checked> Read the prompt on the processor</label>
+          <label><input type="checkbox" id="vaeTiling" checked> Decode in tiles (saves memory)</label>
+          <label><input type="checkbox" id="flashAttn"> Flash attention (can be faster, try it)</label>
+          <label><input type="checkbox" id="keepPieces"> Keep each piece's frames too</label>
+        </div>
+        <label class="field"><span>Negative prompt (used only when guidance is above 1)</span><textarea id="negative" rows="2"></textarea></label>
+        <label class="field"><span>Extra engine options</span><input type="text" id="extraArgs" placeholder="for testing, e.g. --threads 6"></label>
+      </details>
+
+      <div class="actions">
+        <button id="go" class="primary">Make the clip</button>
+        <button id="preview" class="ghost" title="A quick cross-fade with no AI, to check timing">Quick preview (no AI)</button>
+        <button id="stop" class="danger" hidden>Stop</button>
+      </div>
+      <div id="estimate" class="estimate"></div>
+    </div>
+
+    <div class="col right">
+      <div class="screen">
+        <video id="player" controls loop playsinline></video>
+        <div id="screenIdle" class="screen-idle">
+          <div class="idle-sun"></div>
+          <p>Your clip shows up here.</p>
+        </div>
+      </div>
+      <div id="progressBox" class="progress-box" hidden>
+        <div class="prog-top"><span id="phase">Starting</span><span id="eta"></span></div>
+        <div class="bar"><div id="barFill"></div></div>
+        <div class="prog-sub"><span id="pieceLabel"></span><span id="stepLabel"></span></div>
+      </div>
+      <div id="resultBox" class="result-box" hidden>
+        <div id="resultText"></div>
+        <div class="actions">
+          <button id="openFolder" class="ghost">Open clip folder</button>
+          <button id="saveAs" class="ghost">Save video as…</button>
+          <button id="useLast" class="ghost" title="Start the next clip from this clip's last frame">Next clip starts here</button>
+        </div>
+      </div>
+      <div id="errorBox" class="error-box" hidden></div>
+      <details class="log"><summary>Engine log</summary><pre id="log"></pre></details>
+    </div>
+  </div>
+</section>
+
+<!-- SETUP -->
+<section id="tab-setup" class="panel">
+  <div class="setup">
+    <p class="lead">Tweenwave makes clips on your own computer with Wan 2.2 TI2V 5B through <b>stable-diffusion.cpp</b>, which runs on any graphics chip with Vulkan, including built-in Radeon graphics and the Steam Deck. The files below download once (about 8.5 GB with the default choices) and are reused for every clip.</p>
+
+    <div class="card">
+      <h3>Engine</h3>
+      <div id="slot-engine"></div>
+      <div class="actions"><button id="checkEngine" class="ghost">Check which graphics chip it sees</button></div>
+      <pre id="engineOut" class="out" hidden></pre>
+    </div>
+
+    <div class="card">
+      <h3>Model files</h3>
+      <div class="row">
+        <label class="field"><span>Model size (smaller = less memory, a bit lower quality)</span>
+          <select id="quant">
+            <option value="Q3_K_M">Small (Q3_K_M)</option>
+            <option value="Q4_K_M">Medium (Q4_K_M) · suggested for 12–16 GB</option>
+            <option value="Q5_K_M">Large (Q5_K_M)</option>
+            <option value="Q8_0">Largest (Q8_0)</option>
+          </select></label>
+        <label class="field"><span>Text reader size</span>
+          <select id="teQuant">
+            <option value="Q3_K_M">Small (Q3_K_M)</option>
+            <option value="Q4_K_M">Medium (Q4_K_M)</option>
+            <option value="Q8_0">Largest (Q8_0)</option>
+          </select></label>
+      </div>
+      <div id="slots"></div>
+    </div>
+
+    <div class="card">
+      <h3>Folders</h3>
+      <div class="folder"><span>Models</span><code id="modelsDir"></code><button class="ghost" data-folder="models">Change</button></div>
+      <div class="folder"><span>Clips</span><code id="outputDir"></code><button class="ghost" data-folder="output">Change</button></div>
+      <p class="note">Change the models folder before downloading if you'd rather keep the 8 GB on another drive.</p>
+    </div>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section id="tab-history" class="panel">
+  <div id="historyList" class="history"></div>
+</section>
+</main>
+
+<script src="../lib/plan.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

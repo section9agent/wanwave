@@ -16,7 +16,7 @@ What its public code shows (constants.py and app.py, read December 2026):
   "WAMU ... WAN2.2_I2V_LIGHTNING" merges (about six; no licence or notes on them). So there is no single
   exact file to match. They are 14B with a few-step speed-up merged in, which is what we use too.
 
-## Where the app is: v1.1.1
+## Where the app is: v1.1.2
 - 14B with first + last drawing is a model choice and the default. 5B Turbo and Standard are still there.
 - Files: jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF, folders high_noise_260412 and low_noise_260412
   (lightx2v's 4-step models, Apache 2.0). No LoRAs needed. Wan **2.1** VAE and taew2_1, not the 2.2 ones.
@@ -29,6 +29,9 @@ What its public code shows (constants.py and app.py, read December 2026):
 - 832x480, 17 frames, on the processor: 37 min 38 s (about 520 s a step), 6.5 GB peak. Outlines are clearly cleaner.
 - The tiny 256x160, 5-frame test on Vulkan (software-only device) matches the processor's frames, about 37 dB. 7.1 GB peak.
 - The app itself (from source, Linux) made a 1 second 480x288 clip with the real model: 10 min 20 s, on the processor.
+- Q2_K vs Q3_K_S vs Q4_K_S, same clip and seed, 480x288x17: last frame vs the drawing 25.5 / 28.1 / 29.4 dB,
+  peak 5.8 / 7.0 / 9.2 GB on the processor, similar speed. Q2_K is visibly blotchy. Don't recommend it for flat art.
+- It does run on the owner's Windows laptop (they rendered a 10.5 s clip at 352x640, Q2_K, 4 pieces). Not timed yet.
 - NOT timed on the target Vivobook or Deck. tools/prove-14b.ps1 and tools/prove-14b.sh do that in one command.
 
 ## Traps already found
@@ -48,7 +51,7 @@ What its public code shows (constants.py and app.py, read December 2026):
 
 ## Next
 1. Get result.txt from the Vivobook and the Deck.
-2. Compare Q2_K with Q3/Q4, using real hand-drawn art against the demo.
+2. Compare Q3/Q4 with the demo, using real hand-drawn art.
 3. If both machines are too slow, keep the app and let it send jobs to a stronger PC on the home network.
 
 ## Code map

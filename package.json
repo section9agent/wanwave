@@ -1,7 +1,7 @@
 {
   "name": "wanwave",
   "productName": "Wanwave",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Make one short Wan 2.2 clip between two images, on your own computer.",
   "main": "main.js",
   "author": "Section 9",

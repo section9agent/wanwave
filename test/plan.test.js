@@ -169,3 +169,10 @@ console.log('plan tests passed');
   assert.strictEqual(keepOld(now, old, 's.json'), now, 'new folder wins once in use');
   fs.rmSync(d, { recursive: true });
 }
+{
+  const { quantOf, CATALOG } = require('../src/lib/models');
+  const names = { 'wan2.2_i2v_A14b_low_noise_lightx2v_4step_720p_260412-Q2_K.gguf': 'Q2_K', 'umt5-xxl-encoder-Q4_K_M.gguf': 'Q4_K_M',
+    'Wan2_2-TI2V-5B-Turbo-Q8_0.gguf': 'Q8_0', 'C:\\models\\x-Q3_K_S.gguf.part': 'Q3_K_S', 'my-model.gguf': null, 'Wan2.1_VAE.safetensors': null };
+  for (const [n, q] of Object.entries(names)) assert.strictEqual(quantOf(n), q, n);
+  for (const c of Object.values(CATALOG)) for (const q of Object.keys(c.sizes || {})) assert.strictEqual(quantOf(`m-${q}.gguf`), q);
+}

@@ -132,4 +132,10 @@ function findLocal(key, names, quant) {
   return part ? { part } : {};
 }
 
-module.exports = { CATALOG, resolveHf, fileUrl, findLocal, NEEDS, quantSetting };
+// The size a model file really is, read from its name: "...-Q4_K_M.gguf" -> "Q4_K_M".
+function quantOf(file) {
+  const m = /(?:^|[-_.])(Q\d+(?:_K)?(?:_[SML]|_0|_1)?|F16|BF16|FP16)\.gguf(?:\.part)?$/i.exec(String(file || ''));
+  return m ? m[1].toUpperCase() : null;
+}
+
+module.exports = { quantOf, CATALOG, resolveHf, fileUrl, findLocal, NEEDS, quantSetting };

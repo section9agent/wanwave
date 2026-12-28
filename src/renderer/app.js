@@ -111,6 +111,8 @@ function updateLabels() {
   const pieces = P.planPieces(frames, $('longMode').value, Number($('maxPiece').value));
   const size = currentSize();
   $('frameLabel').textContent = `${frames} frames · ${size.width}×${size.height}` + (pieces.length > 1 ? ` · ${pieces.length} pieces` : '');
+  $('pieceNote').hidden = pieces.length < 2;
+  $('pieceNote').textContent = `This will be ${pieces.length} clips joined up. Each one starts from the last frame of the one before, so the picture gets rougher as it goes. For clean art, make short clips with your own drawing at each end.`;
   $('go').disabled = state.busy || !state.start;
   $('preview').disabled = state.busy || !state.start;
   renderEstimate(frames, pieces, size);
@@ -361,24 +363,35 @@ function renderSetup(s) {
     const est = typeof size === 'number' ? size : size[key === 'textEncoder' ? s.teQuant : key.endsWith('14') ? s.quant14 : s.quant];
     const d = sl.dl;
     let sub = sl.ok ? `${sl.path} · ${gb(sl.size)}` : `${REQUIRED_NOTE[key]} · about ${est} GB · ${sl.license}`;
-    let buttons = sl.ok
+    const wrong = sl.wrongSize;
+    if (wrong) sub = `Still using ${sl.actual}. You chose ${sl.want}, which isn't downloaded yet (${est} GB).`;
+    let buttons = wrong
+      ? [[`Download ${sl.want}`, () => startDownload(key)], ['Use a different file', () => tw.pickFile(key).then(renderSetup)]]
+      : sl.ok
       ? [['Use a different file', () => tw.pickFile(key).then(renderSetup)], ['Forget', () => tw.forget(key).then(renderSetup)]]
       : [['Download', () => startDownload(key)], ['I already have it', () => tw.pickFile(key).then(renderSetup)]];
     // A download in progress or a failure has to survive the list being redrawn.
     if (d && d.active) {
       sub = progressText(d);
       buttons = [['Pause', () => tw.cancelDownload(key)]];
-    } else if (!sl.ok && d && d.error) {
+    } else if ((!sl.ok || wrong) && d && d.error) {
       sub = d.error;
       buttons[0][0] = d.paused ? 'Resume' : 'Try again';
-    } else if (!sl.ok && sl.partial) {
-      sub = `Partly downloaded (${gb(sl.partial)}). Press Resume to carry on.`;
+    } else if ((!sl.ok || wrong) && sl.partial) {
+      sub = (wrong ? `Still using ${sl.actual}. ` : '') + `Partly downloaded (${gb(sl.partial)}). Press Resume to carry on.`;
       buttons[0][0] = 'Resume';
     }
     const row = slotRow({ key, ok: sl.ok, name: sl.label, sub, buttons });
     if (d && d.active) showBar(row, d);
-    else if (!sl.ok && d && d.error && !d.paused) row.querySelector('.path').classList.add('err');
+    else if ((!sl.ok || wrong) && d && d.error && !d.paused) row.querySelector('.path').classList.add('err');
+    if (wrong) { row.classList.add('wrong'); row.querySelector('.ok').textContent = '!'; }
     box.append(row);
+  }
+  // Say on the Make tab which size is really loaded.
+  for (const [value, key] of [['fourteen', 'low14'], ['turbo', 'turbo'], ['standard', 'standard']]) {
+    const opt = $('quality').querySelector(`option[value="${value}"]`);
+    opt.dataset.name = opt.dataset.name || opt.textContent;
+    opt.textContent = opt.dataset.name + (s.slots[key].actual ? ` · ${s.slots[key].actual}` : '');
   }
   $('setupDot').classList.toggle('ok', isReady(s));
   updateLabels();

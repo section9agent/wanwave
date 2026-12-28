@@ -6,8 +6,13 @@ frames in between, on your own computer, offline once the model files are downlo
 It runs Wan 2.2 through **stable-diffusion.cpp** (MIT licence) with Vulkan, which covers
 built-in Radeon graphics (such as the Vega 7) and the Steam Deck.
 
-## New in 1.1.1
+## New in 1.1.2
 
+- **Setup shows the model size you really have.** Before, the menu could say Q8 while the app
+  still used Q2 files. Now it says so, and gives you a button to download the size you chose.
+- **Q3_K_S is the new default 14B size.** Same speed as Q2_K, about 1.2 GB more memory, and far cleaner
+  flat colours and outlines. Q4_K_S is cleaner again, and needs about 3.4 GB more than Q2_K.
+- **A warning when a clip will be split into pieces**, because each piece copies the flaws of the last.
 - **New name: Wanwave.** It was Tweenwave. If you used the old app, Wanwave keeps using its folders
   (settings, models and clips), so nothing downloads twice. Don't delete the folders named Tweenwave
   in your app data and Videos. The old app itself can go.
@@ -27,7 +32,7 @@ Coming from 1.0.x: close the old app, unzip the new one, open Setup and download
 ## Install
 
 **Windows (Vivobook)**
-1. Unzip `Wanwave-1.1.1-win.zip` anywhere, for example `Documents\Wanwave`.
+1. Unzip `Wanwave-1.1.2-win.zip` anywhere, for example `Documents\Wanwave`.
 2. Run `Wanwave.exe`. Windows SmartScreen may warn because the app isn't signed:
    choose More info, then Run anyway.
 3. If the engine check on Setup says the Visual C++ runtime is missing, install the free
@@ -36,21 +41,21 @@ Coming from 1.0.x: close the old app, unzip the new one, open Setup and download
 4. Keep the AMD graphics driver up to date. The Vulkan support comes from it.
 
 **Steam Deck (Desktop Mode)**
-1. Copy `Wanwave-1.1.1.AppImage` to the Deck (for example into `~/Applications`).
+1. Copy `Wanwave-1.1.2.AppImage` to the Deck (for example into `~/Applications`).
 2. Right-click it, Properties, Permissions, tick "Is executable". Then double-click it.
 3. Optional: in Steam, Add a Non-Steam Game, and pick the AppImage, to launch it from Game Mode.
 
 ## First run
 
 1. Open **Setup**. Press **Check which graphics chip it sees**. It should list a Vulkan device.
-2. Press **Download** on the files marked "Needed for 14B", plus the text reader. About 14 GB:
-   - Wan 2.2 14B part 1 and part 2, Smallest (5.3 GB each). They work in turns, so both are needed.
+2. Press **Download** on the files marked "Needed for 14B", plus the text reader. About 16 GB:
+   - Wan 2.2 14B part 1 and part 2, Q3_K_S (6.5 GB each). They work in turns, so both are needed.
    - Text reader (2.9 GB), Wan 2.1 VAE (0.25 GB) and the small TAEW 2.1 decoder.
 3. Go to **Make a clip**. Keep 14B, Draft 288p and 1 second for the first go.
 
 ## What has been measured, and what hasn't
 
-Tested on a 4-core cloud computer with no graphics card, 480x288, 1 second, smallest 14B files:
+Tested on a 4-core cloud computer with no graphics card, 480x288, 1 second, smallest 14B files (Q2_K):
 9 min 40 s, and 5.8 GB of memory at the peak. At 832x480 it took 37 min 38 s and 6.5 GB, with
 clearly cleaner outlines. **It has not been timed on the Vivobook or the Deck.**
 Your first clip tells you, and the app bases its time guesses on it after that.
@@ -62,7 +67,7 @@ Your first clip tells you, and the app bases its time guesses on it after that.
 
 - Keep **2D animation** ticked, and describe one clear movement.
 - Don't go under 1 second with 14B. At half a second a big movement came out mangled and the colours went dull.
-- Fast-moving lines can smudge for a frame or two at the smallest model size. Try a larger size
+- Fast-moving lines can smudge for a frame or two. Try a larger size
   (480p), or a bigger 14B size on Setup if you have the memory.
 - **Decoder: Tiny** is many times faster and very close. **Full** is slower and truest to the lines.
 

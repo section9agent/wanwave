@@ -87,6 +87,7 @@
           </select></label>
       </div>
 
+      <p class="note" id="pieceNote" hidden></p>
       <div class="row">
         <label class="field grow"><span>Clips longer than 5 seconds</span>
           <select id="longMode">
@@ -173,7 +174,7 @@
 <!-- SETUP -->
 <section id="tab-setup" class="panel">
   <div class="setup">
-    <p class="lead">Wanwave makes clips on your own computer with Wan 2.2 14B through <b>stable-diffusion.cpp</b>, which runs on any graphics chip with Vulkan, including built-in Radeon graphics and the Steam Deck. The files below download once (about 14 GB for 14B with the default choices) and are reused for every clip. The 5B files are only needed if you pick a 5B model.</p>
+    <p class="lead">Wanwave makes clips on your own computer with Wan 2.2 14B through <b>stable-diffusion.cpp</b>, which runs on any graphics chip with Vulkan, including built-in Radeon graphics and the Steam Deck. The files below download once (about 16 GB for 14B with the default choices) and are reused for every clip. The 5B files are only needed if you pick a 5B model.</p>
 
     <div class="card">
       <h3>Engine</h3>
@@ -187,12 +188,12 @@
       <div class="row">
         <label class="field"><span>14B size (each, and there are two)</span>
           <select id="quant14">
-            <option value="Q2_K">Smallest (Q2_K) · 2 × 5.3 GB</option>
-            <option value="Q3_K_S">Small (Q3_K_S) · 2 × 6.5 GB</option>
-            <option value="Q3_K_M">Small+ (Q3_K_M) · 2 × 7.2 GB</option>
-            <option value="Q4_K_S">Medium (Q4_K_S) · 2 × 8.8 GB</option>
-            <option value="Q4_K_M">Medium+ (Q4_K_M) · 2 × 9.7 GB</option>
-            <option value="Q8_0">Largest (Q8_0) · 2 × 15.4 GB, for a big graphics card</option>
+            <option value="Q2_K">Last resort (Q2_K) · 2 × 5.3 GB, blotchy</option>
+            <option value="Q3_K_S">Good (Q3_K_S) · 2 × 6.5 GB, for 12–16 GB</option>
+            <option value="Q3_K_M">Good+ (Q3_K_M) · 2 × 7.2 GB</option>
+            <option value="Q4_K_S">Cleanest tested (Q4_K_S) · 2 × 8.8 GB, tight on 16 GB</option>
+            <option value="Q4_K_M">Bigger (Q4_K_M) · 2 × 9.7 GB</option>
+            <option value="Q8_0">Largest (Q8_0) · 2 × 15.4 GB, won't fit a laptop or Deck</option>
           </select></label>
         <label class="field"><span>5B size (smaller = less memory, a bit lower quality)</span>
           <select id="quant">

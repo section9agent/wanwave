@@ -285,7 +285,7 @@ function memoryMessage(stage, lowMem, is14) {
   if (stage === 'reading') tips.push('On Setup, set Text reader size to Small and download it.');
   if (is14) {
     tips.push('Make the clip shorter, for example 1 second.', 'Set Size to Draft 288p.');
-    if (stage === 'frames') tips.push('On Setup, set 14B size to Smallest and download both parts.');
+    if (stage === 'frames') tips.push('On Setup, set 14B size to a smaller one and download both parts. Q2_K is the smallest, but it looks blotchy.');
   } else if (stage !== 'reading') {
     tips.push('Make the clip shorter, for example 1 second.', 'Set Size to 480p. Avoid 360p, which garbles the picture.', 'Under Advanced, set Max piece length to 3 s.');
     if (stage === 'pictures') tips.push('Under Advanced, keep the Decoder on Tiny.');

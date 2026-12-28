@@ -14,10 +14,14 @@ async function pickCodec(width, height, fps, bitrate) {
   for (const t of tries) {
     const cfg = { codec: t.codec, width, height, bitrate, framerate: fps, latencyMode: 'quality' };
     if (t.kind === 'mp4') cfg.avc = { format: 'avc' };
-    try {
-      const r = await VideoEncoder.isConfigSupported(cfg);
-      if (r.supported) return { ...t, cfg };
-    } catch (_) { /* try the next one */ }
+    // The software encoder is the one whose quality was measured (about 41 dB at
+    // 480p). A graphics chip's own encoder can be a lot rougher.
+    for (const hardwareAcceleration of ['prefer-software', 'no-preference']) {
+      try {
+        const r = await VideoEncoder.isConfigSupported({ ...cfg, hardwareAcceleration });
+        if (r.supported) return { ...t, cfg: { ...cfg, hardwareAcceleration } };
+      } catch (_) { /* try the next one */ }
+    }
   }
   throw new Error("This computer can't encode video here. The PNG frames are still saved in the clip folder.");
 }

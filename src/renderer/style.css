@@ -90,6 +90,7 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .slot:first-child { border-top: none; }
 .slot .ok { color: var(--ok); } .slot .no { color: var(--pink); }
 .slot .name { font-weight: 600; }
+.slot.wrong .ok { color: #ffb84d; font-weight: 700; text-align: center; } .slot.wrong .path { color: #ffb84d; font-size: 12.5px; word-break: normal; }
 .slot .path { color: var(--muted); font-size: 11.5px; word-break: break-all; }
 .slot .path.err { color: var(--danger); font-size: 12.5px; word-break: normal; }
 .error-box .to-setup { margin-top: 10px; }

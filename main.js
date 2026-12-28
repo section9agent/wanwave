@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const plan = require('./src/lib/plan');
-const { CATALOG, NEEDS, quantSetting, resolveHf, findLocal } = require('./src/lib/models');
+const { CATALOG, quantOf, NEEDS, quantSetting, resolveHf, findLocal } = require('./src/lib/models');
 const { download, getJson, plainError } = require('./src/lib/download');
 const { Job, explainExit } = require('./src/lib/engine');
 const { keepOld } = require('./src/lib/rename');
@@ -29,7 +29,7 @@ function defaults() {
     outputDir: keepOld(path.join(videos, 'Wanwave'), path.join(videos, OLD_NAME)),
     enginePath: '',
     quant: 'Q4_K_M',
-    quant14: 'Q2_K',
+    quant14: 'Q3_K_S', // Q2_K saves 1.2 GB but makes flat colours blotchy,
     teQuant: 'Q3_K_S',
     files: {},
     forgotten: {}, // slots the user pressed Forget on: don't pick them up again by name
@@ -66,8 +66,14 @@ function lookInFolder(key, names) {
 // one that is already sitting in the Models folder under its usual name.
 function slotPath(key, names = modelNames()) {
   const picked = settings.files[key];
-  if (picked && fs.existsSync(picked)) return picked;
   const found = lookInFolder(key, names).file;
+  if (picked && fs.existsSync(picked)) {
+    // Changed the size, and that size is already here? Use it. A file picked from
+    // some other folder stays as it is.
+    const want = settings[quantSetting(key)];
+    const swap = found && path.dirname(picked) === settings.modelsDir && quantOf(picked) !== want && quantOf(found) === want;
+    return swap ? path.join(settings.modelsDir, found) : picked;
+  }
   return found ? path.join(settings.modelsDir, found) : null;
 }
 
@@ -77,11 +83,15 @@ function statusOf() {
   for (const key of Object.keys(CATALOG)) {
     const p = slotPath(key, names);
     let partial = 0;
-    if (!p) {
+    // The menu says which size you want; the file name says which size you have.
+    const want = CATALOG[key].sizes ? settings[quantSetting(key)] : null;
+    const actual = want && p ? quantOf(p) : null;
+    const wrongSize = !!(actual && actual !== want);
+    if (!p || wrongSize) {
       const part = lookInFolder(key, names).part;
       try { if (part) partial = fs.statSync(path.join(settings.modelsDir, part)).size; } catch (_) {}
     }
-    slots[key] = { label: CATALOG[key].label, path: p, ok: !!p, size: p ? fs.statSync(p).size : 0, license: CATALOG[key].license, partial, dl: dlState[key] || null };
+    slots[key] = { label: CATALOG[key].label, path: p, ok: !!p, size: p ? fs.statSync(p).size : 0, want, actual, wrongSize, license: CATALOG[key].license, partial, dl: dlState[key] || null };
   }
   const e = enginePath();
   return {
@@ -146,13 +156,8 @@ ipcMain.handle('image:pick', async () => {
 // ---------- settings + setup ----------
 ipcMain.handle('setup:status', () => statusOf());
 ipcMain.handle('settings:set', (_e, patch) => {
-  // A different 14B size means two different files: stop pointing at the old ones
-  // we downloaded, so Setup offers the new size. Files the user picked stay put.
-  if ('quant14' in patch && patch.quant14 !== settings.quant14) {
-    for (const k of ['high14', 'low14']) {
-      if (settings.files[k] && path.dirname(settings.files[k]) === settings.modelsDir) delete settings.files[k];
-    }
-  }
+  // The files in use don't change until the new size is here. Setup says so and
+  // offers the download (see wrongSize in statusOf).
   for (const k of ['quant', 'quant14', 'teQuant', 'modelsDir', 'outputDir', 'enginePath']) if (k in patch) settings[k] = patch[k];
   saveSettings(settings);
   return statusOf();

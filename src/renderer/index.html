@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: file:; media-src 'self' blob: file:; style-src 'self' 'unsafe-inline'; script-src 'self'">
-<title>Tweenwave</title>
+<title>Wanwave</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="sky"></div><div class="grid-floor"></div>
 <header>
-  <div class="logo"><span class="sun"></span><h1>TWEENWAVE</h1><small>Wan 2.2 clip maker</small></div>
+  <div class="logo"><span class="sun"></span><h1>WANWAVE</h1><small>Wan 2.2 clip maker</small></div>
   <nav>
     <button class="tab active" data-tab="make">Make a clip</button>
     <button class="tab" data-tab="setup">Setup <span id="setupDot" class="dot"></span></button>
@@ -33,7 +33,7 @@
         <div class="drop" id="dropEnd" tabindex="0">
           <div class="drop-label">END IMAGE</div>
           <img id="endThumb" alt="">
-          <div class="drop-hint">Drop a picture here or click to choose<br><em>(optional. This model wasn't built for end images, so leave it empty if the ending ghosts)</em></div>
+          <div class="drop-hint">Drop a picture here or click to choose<br><em><span id="endHint"></span></em></div>
           <button class="clear" id="clearEnd" title="Remove">✕</button>
         </div>
       </div>
@@ -51,25 +51,27 @@
       <div class="row">
         <label class="field grow">
           <span>Length <b id="secLabel">2.0 s</b> <small id="frameLabel">33 frames</small></span>
-          <input type="range" id="seconds" min="0.5" max="15" step="0.25" value="2">
+          <input type="range" id="seconds" min="0.5" max="15" step="0.25" value="1">
         </label>
         <label class="field small">
           <span>Seconds</span>
-          <input type="number" id="secondsNum" min="0.5" max="15" step="0.25" value="2">
+          <input type="number" id="secondsNum" min="0.5" max="15" step="0.25" value="1">
         </label>
       </div>
 
       <div class="row">
         <label class="field"><span>Model</span>
           <select id="quality">
-            <option value="turbo">Turbo · 4 steps (fast)</option>
-            <option value="standard">Standard · 25 steps (slow)</option>
+            <option value="fourteen">14B (best)</option>
+            <option value="turbo">5B Turbo (old)</option>
+            <option value="standard">5B Standard (old)</option>
           </select></label>
         <label class="field"><span>Size</span>
           <select id="tier">
-            <option value="720p" selected>720p (what the model was made for)</option>
-            <option value="480p">480p (faster, rougher)</option>
-            <option value="360p">360p (often garbled)</option>
+            <option value="720p" selected>720p</option>
+            <option value="480p">480p</option>
+            <option value="360p">360p</option>
+            <option value="draft">Draft 288p</option>
           </select></label>
         <label class="field"><span>Shape</span>
           <select id="shape">
@@ -171,7 +173,7 @@
 <!-- SETUP -->
 <section id="tab-setup" class="panel">
   <div class="setup">
-    <p class="lead">Tweenwave makes clips on your own computer with Wan 2.2 TI2V 5B through <b>stable-diffusion.cpp</b>, which runs on any graphics chip with Vulkan, including built-in Radeon graphics and the Steam Deck. The files below download once (about 8.5 GB with the default choices) and are reused for every clip.</p>
+    <p class="lead">Wanwave makes clips on your own computer with Wan 2.2 14B through <b>stable-diffusion.cpp</b>, which runs on any graphics chip with Vulkan, including built-in Radeon graphics and the Steam Deck. The files below download once (about 14 GB for 14B with the default choices) and are reused for every clip. The 5B files are only needed if you pick a 5B model.</p>
 
     <div class="card">
       <h3>Engine</h3>
@@ -183,7 +185,16 @@
     <div class="card">
       <h3>Model files</h3>
       <div class="row">
-        <label class="field"><span>Model size (smaller = less memory, a bit lower quality)</span>
+        <label class="field"><span>14B size (each, and there are two)</span>
+          <select id="quant14">
+            <option value="Q2_K">Smallest (Q2_K) · 2 × 5.3 GB</option>
+            <option value="Q3_K_S">Small (Q3_K_S) · 2 × 6.5 GB</option>
+            <option value="Q3_K_M">Small+ (Q3_K_M) · 2 × 7.2 GB</option>
+            <option value="Q4_K_S">Medium (Q4_K_S) · 2 × 8.8 GB</option>
+            <option value="Q4_K_M">Medium+ (Q4_K_M) · 2 × 9.7 GB</option>
+            <option value="Q8_0">Largest (Q8_0) · 2 × 15.4 GB, for a big graphics card</option>
+          </select></label>
+        <label class="field"><span>5B size (smaller = less memory, a bit lower quality)</span>
           <select id="quant">
             <option value="Q3_K_M">Small (Q3_K_M)</option>
             <option value="Q4_K_M">Medium (Q4_K_M) · suggested for 12–16 GB</option>
@@ -192,6 +203,7 @@
           </select></label>
         <label class="field"><span>Text reader size</span>
           <select id="teQuant">
+            <option value="Q3_K_S">Smallest (Q3_K_S)</option>
             <option value="Q3_K_M">Small (Q3_K_M)</option>
             <option value="Q4_K_M">Medium (Q4_K_M)</option>
             <option value="Q8_0">Largest (Q8_0)</option>
@@ -204,7 +216,7 @@
       <h3>Folders</h3>
       <div class="folder"><span>Models</span><code id="modelsDir"></code><button class="ghost" data-folder="models">Change</button></div>
       <div class="folder"><span>Clips</span><code id="outputDir"></code><button class="ghost" data-folder="output">Change</button></div>
-      <p class="note">Change the models folder before downloading if you'd rather keep the 8 GB on another drive.</p>
+      <p class="note">Change the models folder before downloading if you'd rather keep them on another drive.</p>
     </div>
   </div>
 </section>

@@ -50,7 +50,7 @@ class Job {
       const child = spawn(engine, args, { cwd: dir, env, windowsHide: true });
       this.child = child;
       let memoryHint = false;
-      let stage = 'reading';
+      const run = plan.trackRun(this.o.highNoiseModel ? plan.schedule14(this.o.steps, this.o.shift).sigmas.length - 1 : Number(this.o.steps));
       let tail = [];
       const onData = buf => {
         const text = buf.toString();
@@ -59,13 +59,10 @@ class Job {
           const line = raw.trim();
           if (!line) continue;
           tail.push(line); if (tail.length > 40) tail.shift();
-          const p = plan.parseProgress(line);
+          const p = run.feed(line);
           if (!p) continue;
-          if (p.kind === 'step') {
-            if (stage === 'frames' && p.total === Number(this.o.steps) && p.step >= p.total) stage = 'pictures';
-          } else if (p.phase === 'Making frames') stage = 'frames';
-          if (p.kind === 'error' && p.hint === 'memory') memoryHint = true;
-          else this.emit(p.kind === 'step' ? 'step' : 'phase', p);
+          if (p.type === 'memory') memoryHint = true;
+          else this.emit(p.type, p.data);
         }
         this.emit('log', text);
       };
@@ -81,7 +78,7 @@ class Job {
         const killed = signal === 'SIGKILL';
         const e = new Error(killed ? 'The system stopped the engine, most likely to free memory.' : explainExit(code));
         e.memory = memoryHint || killed;
-        e.stage = stage;
+        e.stage = run.stage;
         e.tail = tail.slice(-12).join('\n');
         reject(e);
       });
@@ -111,11 +108,11 @@ class Job {
 
     const baseSeed = Number(o.seed);
     const info = {
-      app: 'Tweenwave', version: o.appVersion, made: new Date().toISOString(),
+      app: 'Wanwave', version: o.appVersion, made: new Date().toISOString(),
       prompt: o.prompt, negative: o.cfg > 1 ? o.negative : '', seconds: plan.secondsFor(total, o.fps),
       fps: o.fps, frames: total, width: o.width, height: o.height, quality: o.quality,
-      steps: o.steps, cfg: o.cfg, shift: o.shift, lowMem: !!o.lowMem, animation: !!o.animation, onTwos: !!o.onTwos, scheduler: 'simple', seed: baseSeed, pieces: pieces.map(p => p.frames),
-      model: path.basename(o.diffusionModel), textEncoder: path.basename(o.textEncoder),
+      steps: o.steps, cfg: o.cfg, shift: o.shift, lowMem: !!o.lowMem, animation: !!o.animation, onTwos: !!o.onTwos, scheduler: o.highNoiseModel ? '14b-exact' : 'simple', seed: baseSeed, pieces: pieces.map(p => p.frames),
+      model: path.basename(o.diffusionModel), highNoiseModel: o.highNoiseModel ? path.basename(o.highNoiseModel) : null, textEncoder: path.basename(o.textEncoder),
       decoder: o.tae ? path.basename(o.tae) : path.basename(o.vae), device: o.device,
       startImage: o.startImage, endImage: o.endImage || null
     };

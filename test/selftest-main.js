@@ -1,12 +1,12 @@
 'use strict';
 // Drives the real window with the fake engine and saves screenshots + clips.
-// Run: TWEENWAVE_SELFTEST=<outdir> TWEENWAVE_USERDATA=<dir> electron .
+// Run: WANWAVE_SELFTEST=<outdir> WANWAVE_USERDATA=<dir> electron .
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
 module.exports = function (win) {
-  const out = process.env.TWEENWAVE_SELFTEST;
+  const out = process.env.WANWAVE_SELFTEST;
   fs.mkdirSync(out, { recursive: true });
   const log = m => { fs.appendFileSync(path.join(out, 'selftest.log'), m + '\n'); console.log(m); };
   const js = code => win.webContents.executeJavaScript(code, true);
@@ -18,6 +18,26 @@ module.exports = function (win) {
       await wait(800);
       await shot('01-setup.png');
       const testDir = path.join(__dirname);
+      if (process.env.WANWAVE_REAL) {
+        // One short clip with the real engine and model files, on the processor.
+        const [a, b, prompt, secs = '1'] = process.env.WANWAVE_REAL.split('|');
+        await js(`__tw.showTab('make'); __tw.setImage('start', ${JSON.stringify(a)})`);
+        await js(`__tw.setImage('end', ${JSON.stringify(b)})`);
+        await js(`document.getElementById('prompt').value = ${JSON.stringify(prompt)}; document.getElementById('seconds').value = ${Number(secs)}; document.getElementById('seconds').dispatchEvent(new Event('input')); document.getElementById('seed').value = 42; document.getElementById('device').value = 'cpu'; document.getElementById('go').click()`);
+        let last = '';
+        for (;;) {
+          await wait(1000);
+          const now = await js(`[document.getElementById('phase').textContent, document.getElementById('stepLabel').textContent].join(' | ')`);
+          if (now !== last) log(now);
+          last = now;
+          if (!(await js('__tw.state.busy'))) break;
+        }
+        await wait(1500);
+        log('result: ' + await js(`document.getElementById('resultText').textContent`));
+        log('error: ' + await js(`document.getElementById('errorBox').textContent`));
+        await shot('real-done.png');
+        return app.quit();
+      }
       await js(`__tw.showTab('make')`);
       await js(`__tw.setImage('start', ${JSON.stringify(path.join(testDir, 'start.png'))})`);
       await js(`__tw.setImage('end', ${JSON.stringify(path.join(testDir, 'end.png'))})`);
@@ -44,6 +64,11 @@ module.exports = function (win) {
       await wait(800);
       log('preview: ' + await js(`document.getElementById('resultText').textContent`));
       await shot('05-preview.png');
+      // 5B still works after switching away from 14B
+      await js(`document.getElementById('quality').value = 'turbo'; document.getElementById('quality').dispatchEvent(new Event('change'))`);
+      await wait(300);
+      await shot('05b-five-b.png');
+      await js(`document.getElementById('quality').value = 'fourteen'; document.getElementById('quality').dispatchEvent(new Event('change'))`);
       // Out-of-memory message path
       process.env.FAKE_OOM = '1';
       await js(`document.getElementById('seconds').value = 1; document.getElementById('seconds').dispatchEvent(new Event('input')); document.getElementById('go').click()`);

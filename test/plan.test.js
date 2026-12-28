@@ -97,3 +97,75 @@ assert.strictEqual(p.slug('A cat Jumps over the moon!!'), 'a-cat-jumps-over-the-
   assert.deepEqual(p.pickSize('720p', 'auto', 1920, 1080), { width: 1280, height: 704, shape: 'landscape' });
 }
 console.log('plan tests passed');
+
+// ---------- 14B: first + last drawing ----------
+{
+  const at = (args, flag) => args[args.indexOf(flag) + 1];
+  // The four points the 4-step model was trained on: 1000, 750, 500, 250 with shift 5.
+  assert.deepEqual(p.schedule14(4, 5).sigmas.map(x => +x.toFixed(4)), [1, 0.9375, 0.8333, 0.625, 0]);
+  assert.deepEqual([p.schedule14(4, 5).high, p.schedule14(4, 5).low], [2, 2]);
+  for (const n of [2, 3, 6, 8, 20]) for (const s of [1, 3, 5, 12]) {
+    const r = p.schedule14(n, s);
+    assert.ok(r.high >= 1 && r.low >= 1 && r.high + r.low === n && r.sigmas.length === n + 1);
+  }
+  const base = { diffusionModel: 'low.gguf', highNoiseModel: 'high.gguf', vae: 'v', textEncoder: 't', startImage: 's', endImage: 'e', width: 480, height: 288, frames: 17, fps: 16, ...p.QUALITY.fourteen, seed: 1, outputPattern: 'o', lowMem: true, device: 'gpu' };
+  const a = p.buildArgs(base);
+  assert.equal(at(a, '--diffusion-model'), 'low.gguf');
+  assert.equal(at(a, '--high-noise-diffusion-model'), 'high.gguf');
+  assert.equal(at(a, '--end-img'), 'e');
+  assert.equal(at(a, '--sigmas'), '1.0000,0.9375,0.8333,0.6250,0.0000');
+  assert.deepEqual([at(a, '--steps'), at(a, '--high-noise-steps')], ['2', '2']);
+  assert.ok(!a.includes('--scheduler') && !a.includes('--flow-shift'));
+  assert.ok(!p.buildArgs({ ...base, highNoiseModel: null }).includes('--sigmas'), '5B is untouched');
+
+  // Lines copied from a real 14B run. The first bar is the drawings being read, not a step.
+  const run = p.trackRun(4);
+  assert.equal(run.feed('|=====>   | 1/4 -  61.54s/it - ETA 03:04').data.phase, 'Reading your pictures (1 of 4)');
+  assert.equal(run.stage, 'reading');
+  run.feed('[I] sampling started: method=euler, steps=2 --- sampling.cpp:59');
+  assert.deepEqual(run.feed('|===>  | 2/2 - 30.00s/it').data, { step: 2, total: 4, secPerStep: 30 });
+  assert.equal(run.feed('[I] loading 1095/1095 tensors from low.gguf'), null);
+  run.feed('[I] sampling started: method=euler, steps=2 --- sampling.cpp:59');
+  assert.equal(run.feed('|===>  | 1/2 - 30.00s/it').data.step, 3);
+  assert.equal(run.stage, 'frames');
+  assert.equal(run.feed('|===>  | 2/2 - 30.00s/it').data.step, 4);
+  assert.equal(run.stage, 'pictures');
+  assert.equal(run.feed('|===>  | 1/6 - 9.00s/it').data.phase, 'Turning it into pictures (1 of 6)');
+}
+{
+  const m = require('../src/lib/models');
+  const list = async () => ['high_noise', 'high_noise_1030', 'high_noise_260412', 'low_noise_260412'].map(d => ({ type: 'file', path: `${d}/x_${d}-Q2_K.gguf`, size: 1 }));
+  const names = ['wan2.2_i2v_A14b_high_noise_lightx2v_4step_720p_260412-Q2_K.gguf', 'wan2.2_i2v_A14b_low_noise_lightx2v_4step_720p_260412-Q2_K.gguf'];
+  assert.equal(m.findLocal('high14', names, 'Q2_K').file, names[0]);
+  assert.equal(m.findLocal('low14', names, 'Q2_K').file, names[1]);
+  assert.equal(m.findLocal('low14', names, 'Q3_K_S').file, undefined, 'another size does not count');
+  for (const need of Object.values(m.NEEDS)) for (const k of need) assert.ok(m.CATALOG[k], k);
+  (async () => {
+    assert.ok((await m.resolveHf(m.CATALOG.high14, 'Q2_K', list)).url.includes('/high_noise_260412/'));
+    assert.ok((await m.resolveHf(m.CATALOG.low14, 'Q2_K', list)).url.includes('/low_noise_260412/'));
+    console.log('14B tests passed');
+  })().catch(e => { console.error(e); process.exit(1); });
+}
+{
+  const m = p.memoryMessage('pictures', true, true);
+  assert.ok(m.includes('Draft 288p') && !m.includes('Tiny') && !m.includes('360p'));
+  assert.ok(p.memoryMessage('reading', true, true).includes('Text reader size'));
+}
+{
+  const base = { diffusionModel: 'l', highNoiseModel: 'h', vae: 'v', textEncoder: 't', startImage: 's', width: 480, height: 288, frames: 17, fps: 16, ...p.QUALITY.fourteen, seed: 1, outputPattern: 'o', lowMem: true };
+  const tiny = p.buildArgs({ ...base, tae: 'x' }).join(' ');
+  assert.ok(!tiny.includes('--temporal-tiling') && tiny.includes('--vae-tile-size 128x128') && tiny.includes('--disable-prefetch'), 'no colour jump');
+  assert.ok(p.buildArgs(base).join(' ').includes('--temporal-tiling'), 'full decoder still goes a few frames at a time');
+}
+{
+  const fs = require('fs'), path = require('path');
+  const { keepOld } = require('../src/lib/rename');
+  const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ww-'));
+  const now = path.join(d, 'Wanwave'), old = path.join(d, 'Tweenwave');
+  assert.strictEqual(keepOld(now, old, 's.json'), now, 'new user gets the new folder');
+  fs.mkdirSync(old); fs.writeFileSync(path.join(old, 's.json'), '{}'); fs.mkdirSync(now);
+  assert.strictEqual(keepOld(now, old, 's.json'), old, 'old folder kept, even if an empty new one exists');
+  fs.writeFileSync(path.join(now, 's.json'), '{}');
+  assert.strictEqual(keepOld(now, old, 's.json'), now, 'new folder wins once in use');
+  fs.rmSync(d, { recursive: true });
+}

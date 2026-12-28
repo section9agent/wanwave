@@ -42,6 +42,7 @@ function planPieces(totalFrames, mode, maxPieceFrames) {
 // Sizes are multiples of 32, which Wan 2.2 TI2V needs.
 const SIZES = {
   '480p': { landscape: [832, 480], portrait: [480, 832], square: [640, 640] },
+  'draft': { landscape: [480, 288], portrait: [288, 480], square: [384, 384] },
   '360p': { landscape: [640, 352], portrait: [352, 640], square: [480, 480] },
   '720p': { landscape: [1280, 704], portrait: [704, 1280], square: [960, 960] }
 };
@@ -93,11 +94,30 @@ function flattenOnWhite(bgra) {
 // drawing for two frames, the way most hand-drawn animation is timed.
 function shownFrame(i, onTwos) { return onTwos ? i - (i % 2) : i; }
 
-// Presets for the two model choices.
+// Presets for the model choices.
 const QUALITY = {
+  fourteen: { steps: 4, cfg: 1, sampler: 'euler', shift: '5' },
   turbo: { steps: 4, cfg: 1, sampler: 'euler', shift: '' },
   standard: { steps: 25, cfg: 5, sampler: 'euler', shift: '5' }
 };
+
+// When to add how much noise for the 14B model, and when to swap its two halves.
+// It was trained on exact points (1000, 750, 500, 250 of 1000, bent by shift 5),
+// so the engine is given those numbers instead of being left to pick its own.
+// The motion half handles everything at or above 0.9, the detail half the rest.
+const SWAP_14B = 0.9;
+function schedule14(steps, shift) {
+  const n = Math.max(2, Math.round(Number(steps)) || 4);
+  const s = Number(shift) > 0 ? Number(shift) : 5;
+  const sigmas = [];
+  for (let i = 0; i < n; i++) {
+    const t = 1 - i / n;
+    sigmas.push(s * t / (1 + (s - 1) * t));
+  }
+  // Each half always gets at least one step.
+  const high = Math.min(n - 1, Math.max(1, sigmas.filter(x => x >= SWAP_14B).length));
+  return { sigmas: [...sigmas, 0], high, low: n - high };
+}
 
 // Split a free-text "extra arguments" box into argv entries, honoring quotes.
 function splitArgs(text) {
@@ -118,6 +138,7 @@ function buildArgs(o) {
     prompt = `${prompt} ${ANIMATION_STYLE}`.trim();
     if (negative === DEFAULT_NEGATIVE) negative = ANIMATION_NEGATIVE;
   }
+  const two = o.highNoiseModel ? schedule14(o.steps, o.shift) : null;
   const a = ['-M', 'vid_gen',
     '--diffusion-model', o.diffusionModel,
     '--vae', o.vae,
@@ -127,27 +148,41 @@ function buildArgs(o) {
     '-W', String(o.width), '-H', String(o.height),
     '--video-frames', String(o.frames),
     '--fps', String(o.fps),
-    '--steps', String(o.steps),
+    '--steps', String(two ? two.low : o.steps),
     '--cfg-scale', String(o.cfg),
     '--sampling-method', o.sampler || 'euler',
-    // Spaces the steps the way these models were trained. The engine's own
-    // default spends the last of the 4 Turbo steps on almost nothing and makes
-    // one oversized jump before it, which wrecks the picture.
-    '--scheduler', 'simple',
     '-s', String(o.seed),
     '-o', o.outputPattern,
     '-v'];
+  if (two) {
+    a.push('--high-noise-diffusion-model', o.highNoiseModel, '--high-noise-steps', String(two.high),
+      '--sigmas', two.sigmas.map(x => x.toFixed(4)).join(','));
+  } else {
+    // Spaces the steps the way the 5B models were trained. The engine's own
+    // default spends the last of the 4 Turbo steps on almost nothing and makes
+    // one oversized jump before it, which wrecks the picture.
+    a.push('--scheduler', 'simple');
+    if (o.shift !== '' && o.shift !== undefined && o.shift !== null) a.push('--flow-shift', String(o.shift));
+  }
   if (o.endImage) a.push('--end-img', o.endImage);
   if (o.cfg > 1 && negative) a.push('-n', negative);
-  if (o.shift !== '' && o.shift !== undefined && o.shift !== null) a.push('--flow-shift', String(o.shift));
   if (o.tae) a.push('--tae', o.tae);
-  if (o.vaeTiling || o.lowMem) a.push('--vae-tiling', '--vae-tile-size', o.vaeTileSize || '256x256');
+  // 14B with the tiny decoder: small tiles, but the whole clip in one go. Decoding
+  // it a few frames at a time restarts the decoder part-way, and the colours jump
+  // there (measured: beige turned near white at frame 12 of 17). Small tiles also
+  // take a third of the memory: 540 MB instead of 1.7 GB for that clip.
+  const whole = !!(two && o.tae);
+  if (o.vaeTiling || o.lowMem) a.push('--vae-tiling', '--vae-tile-size', o.vaeTileSize || (whole ? '128x128' : '256x256'));
   // Low memory: read each model from its file only while it is in use, and turn
   // the video into pictures a few frames at a time. --offload-to-cpu would keep a
   // full copy in main memory, which on built-in graphics is the same memory the
   // chip computes in, so the model ends up there twice.
-  if (o.lowMem) a.push('--params-backend', 'disk', '--temporal-tiling', '--disable-prefetch');
-  else if (o.offload) a.push('--offload-to-cpu');
+  // Without --disable-prefetch the engine reads the second 14B half while the first
+  // is still working: about 10 GB at the peak instead of 5.8.
+  if (o.lowMem) {
+    a.push('--params-backend', 'disk', '--disable-prefetch');
+    if (!whole) a.push('--temporal-tiling');
+  } else if (o.offload) a.push('--offload-to-cpu');
   const backends = [];
   if (o.device === 'cpu') backends.push('cpu');
   else if (o.textOnCpu) backends.push('te=cpu');
@@ -184,6 +219,46 @@ function parseProgress(line) {
   return null;
 }
 
+// Follows one engine run from its output. The engine prints the same kind of bar
+// for three different jobs (reading the drawings, making frames, turning frames
+// into pictures), so a bar only means something once you know which job is on.
+// The 14B model also samples in two rounds, each counting from 1.
+// feed(line) returns { type: 'step' | 'phase' | 'memory', data } or null.
+function trackRun(totalSteps) {
+  let stage = 'reading';
+  let done = 0;      // steps finished in earlier rounds
+  let round = 0;     // steps in the round that is running
+  const phase = text => ({ type: 'phase', data: { phase: text } });
+  return {
+    get stage() { return stage; },
+    feed(line) {
+      const start = /sampling started:.*\bsteps=(\d+)/.exec(line);
+      if (start) {
+        done += round;
+        round = Number(start[1]);
+        stage = 'frames';
+        return phase('Making frames');
+      }
+      const p = parseProgress(line);
+      if (!p) return null;
+      if (p.kind === 'error') return { type: 'memory', data: p };
+      if (p.kind === 'step') {
+        if (stage === 'frames') {
+          const step = done + p.step;
+          if (step >= totalSteps) stage = 'pictures';
+          return { type: 'step', data: { step, total: totalSteps, secPerStep: p.secPerStep } };
+        }
+        return phase(`${stage === 'reading' ? 'Reading your pictures' : 'Turning it into pictures'} (${p.step} of ${p.total})`);
+      }
+      // Files are loaded again and again in low-memory mode, and some start-up
+      // lines mention decoding. Neither says anything new once frames are going.
+      if (p.phase === 'Saving frames') return phase(p.phase);
+      if (stage === 'reading' && p.phase !== 'Turning it into pictures') return phase(p.phase);
+      return null;
+    }
+  };
+}
+
 function slug(text) {
   return (text || 'clip').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'clip';
 }
@@ -203,12 +278,15 @@ function missingMessage(items) {
 }
 
 // What to say when a clip runs out of memory. stage is how far the engine got.
-function memoryMessage(stage, lowMem) {
+function memoryMessage(stage, lowMem, is14) {
   const where = { reading: ' while reading your prompt and pictures', frames: ' while making the frames', pictures: ' while turning the frames into pictures' }[stage] || '';
   const tips = lowMem ? [] : ['Tick Low-memory mode under Advanced.'];
   tips.push('Close your browser, Steam and other big programs.');
   if (stage === 'reading') tips.push('On Setup, set Text reader size to Small and download it.');
-  else {
+  if (is14) {
+    tips.push('Make the clip shorter, for example 1 second.', 'Set Size to Draft 288p.');
+    if (stage === 'frames') tips.push('On Setup, set 14B size to Smallest and download both parts.');
+  } else if (stage !== 'reading') {
     tips.push('Make the clip shorter, for example 1 second.', 'Set Size to 480p. Avoid 360p, which garbles the picture.', 'Under Advanced, set Max piece length to 3 s.');
     if (stage === 'pictures') tips.push('Under Advanced, keep the Decoder on Tiny.');
     else tips.push('On Setup, set Model size to Small and download it.');
@@ -219,8 +297,8 @@ function memoryMessage(stage, lowMem) {
 const TWPlanExports = {
   memoryMessage, flattenOnWhite, shownFrame, ANIMATION_STYLE, ANIMATION_NEGATIVE,
   missingMessage,
-  MAX_SECONDS, framesFor, secondsFor, planPieces, pickSize, coverCrop,
-  buildArgs, parseProgress, splitArgs, slug, DEFAULT_NEGATIVE, QUALITY, SIZES
+  MAX_SECONDS, schedule14, framesFor, secondsFor, planPieces, pickSize, coverCrop,
+  buildArgs, parseProgress, trackRun, splitArgs, slug, DEFAULT_NEGATIVE, QUALITY, SIZES
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = TWPlanExports;
 else window.TWPlan = TWPlanExports;

@@ -64,21 +64,27 @@ const FIELDS = ['animation', 'onTwos', 'lowMem', 'prompt', 'seconds', 'quality',
 function saveForm() {
   const data = {};
   for (const f of FIELDS) { const el = $(f); data[f] = el.type === 'checkbox' ? el.checked : el.value; }
-  data.formVersion = 3;
+  data.formVersion = 4;
   localStorage.setItem('tw-form', JSON.stringify(data));
 }
 function loadForm() {
   $('negative').value = P.DEFAULT_NEGATIVE;
   try {
     const data = JSON.parse(localStorage.getItem('tw-form') || '{}');
-    // Sizes remembered from older versions were too small for the model.
-    if (data.formVersion !== 3) { delete data.tier; delete data.seconds; }
+    // Older versions only had the 5B model. Start on 14B, with settings that suit it.
+    const old = data.formVersion !== 4;
+    if (old) for (const f of ['quality', 'tier', 'seconds', 'fps', 'steps', 'cfg', 'shift', 'maxPiece']) delete data[f];
     for (const f of FIELDS) if (f in data) { const el = $(f); if (el.type === 'checkbox') el.checked = data[f]; else el.value = data[f]; }
+    if (old) applyQuality();
   } catch (_) {}
   $('secondsNum').value = $('seconds').value;
 }
+const is14 = () => $('quality').value === 'fourteen';
 function applyQuality() {
   const q = P.QUALITY[$('quality').value];
+  // 14B was made at 16 fps and copes with small sizes. The 5B model needs 720p.
+  if (is14()) { $('fps').value = 16; if ($('tier').value === '720p') $('tier').value = 'draft'; }
+  else if ($('tier').value === 'draft') $('tier').value = '720p';
   $('steps').value = q.steps; $('cfg').value = q.cfg; $('shift').value = q.shift;
 }
 $('quality').addEventListener('change', () => { applyQuality(); updateLabels(); saveForm(); });
@@ -96,6 +102,8 @@ function currentSize() {
 function updateLabels() {
   // Low-memory mode sets these two itself.
   for (const id of ['offload', 'flashAttn']) $(id).disabled = $('lowMem').checked;
+  $('endHint').textContent = is14() ? '(this model aims at your last drawing)'
+    : "(optional. The 5B model wasn't built for end images, so leave it empty if the ending ghosts)";
   const fps = Number($('fps').value);
   const frames = P.framesFor($('seconds').value, fps);
   const secs = P.secondsFor(frames, fps);
@@ -113,7 +121,8 @@ function renderEstimate(frames, pieces, size) {
   const steps = Number($('steps').value) || 4;
   const last = state.status?.lastSpeed;
   let text = '';
-  if (last && last.seconds > 0) {
+  // Only a clip from the same model says anything about this one's speed.
+  if (last && last.seconds > 0 && (last.quality === 'fourteen') === is14()) {
     const [lw, lh] = last.size.split('x').map(Number);
     const work = (f, w, h, s) => s * (f * w * h) * (1 + (f * w * h) / 4e7); // attention grows faster than size
     const per = last.seconds / work(last.frames, lw, lh, last.steps);
@@ -121,7 +130,9 @@ function renderEstimate(frames, pieces, size) {
     const guess = Math.round(per * pieceWork / 60);
     text = `Rough guess from your last clip: about ${guess < 1 ? 'a minute' : guess + ' minutes'}.`;
   } else {
-    text = 'First clip: built-in graphics like the Vivobook\'s Vega 7 or the Steam Deck are slow at this. A 2-second clip at 720p with Turbo can take tens of minutes, and Standard much longer. A 1-second, 720p Turbo test is a good first run.';
+    text = is14()
+      ? 'First clip on this computer, so there is no time guess yet. Start with 1 second at Draft 288p. Doubling the length or the size more than doubles the wait.'
+      : 'First clip: built-in graphics like the Vivobook\'s Vega 7 or the Steam Deck are slow at this. A 2-second clip at 720p with Turbo can take tens of minutes, and Standard much longer. A 1-second, 720p Turbo test is a good first run.';
   }
   if (!state.start) text = 'Pick a start image to begin.';
   const need = stillNeeded();
@@ -169,8 +180,10 @@ function stillNeeded() {
   const s = state.status;
   if (!s) return [];
   const model = $('quality').value === 'standard' ? 'standard' : 'turbo';
-  const names = { [model]: 'the Wan model', textEncoder: 'the text reader', vae: 'the Wan 2.2 VAE' };
-  if ($('decoder').value === 'tiny') names.tae = 'the tiny decoder';
+  const names = is14()
+    ? { high14: '14B part 1', low14: '14B part 2', textEncoder: 'the text reader', vae21: 'the Wan 2.1 VAE' }
+    : { [model]: 'the Wan model', textEncoder: 'the text reader', vae: 'the Wan 2.2 VAE' };
+  if ($('decoder').value === 'tiny') names[is14() ? 'tae21' : 'tae'] = 'the tiny decoder';
   return Object.keys(names).filter(k => !s.slots[k].ok).map(k => names[k]);
 }
 function setProgress(frac, phase) {
@@ -236,7 +249,7 @@ $('stop').addEventListener('click', () => tw.cancel());
 
 function friendlyError(r) {
   let msg = r.error || 'Something went wrong.';
-  if (r.memory) msg = P.memoryMessage(r.stage, $('lowMem').checked) + '\n\n' + msg;
+  if (r.memory) msg = P.memoryMessage(r.stage, $('lowMem').checked, is14()) + '\n\n' + msg;
   if (r.tail) msg += '\n\nLast lines from the engine:\n' + r.tail;
   if (r.jobDir) msg += `\n\nFull log: ${r.jobDir}`;
   return msg;
@@ -317,8 +330,10 @@ $('preview').addEventListener('click', async () => {
 });
 
 // ---------- setup ----------
-const SLOT_ORDER = ['turbo', 'standard', 'textEncoder', 'vae', 'tae'];
-const REQUIRED_NOTE = { turbo: 'Needed for Turbo', standard: 'Optional, for Standard', textEncoder: 'Needed', vae: 'Needed', tae: 'Needed for the Tiny decoder' };
+const SLOT_ORDER = ['high14', 'low14', 'vae21', 'tae21', 'textEncoder', 'turbo', 'standard', 'vae', 'tae'];
+const REQUIRED_NOTE = { high14: 'Needed for 14B', low14: 'Needed for 14B', vae21: 'Needed for 14B', tae21: 'Needed for 14B with the Tiny decoder', textEncoder: 'Needed for every model', turbo: 'Only for 5B Turbo', standard: 'Only for 5B Standard', vae: 'Only for 5B', tae: 'Only for 5B with the Tiny decoder' };
+const isReady = s => s.engine.ok && s.slots.textEncoder.ok &&
+  ((s.slots.high14.ok && s.slots.low14.ok && s.slots.vae21.ok) || (s.slots.vae.ok && (s.slots.turbo.ok || s.slots.standard.ok)));
 const gb = b => (b / 1073741824).toFixed(2) + ' GB';
 
 async function refreshStatus() {
@@ -329,13 +344,13 @@ async function refreshStatus() {
 
 function renderSetup(s) {
   state.status = s;
-  $('quant').value = s.quant; $('teQuant').value = s.teQuant;
+  $('quant').value = s.quant; $('quant14').value = s.quant14; $('teQuant').value = s.teQuant;
   $('modelsDir').textContent = s.modelsDir; $('outputDir').textContent = s.outputDir;
   const eng = $('slot-engine');
   eng.innerHTML = '';
   eng.append(slotRow({
     ok: s.engine.ok, name: 'stable-diffusion.cpp (Vulkan)',
-    sub: (s.engine.bundled ? 'Comes with Tweenwave: ' : 'Your own copy: ') + s.engine.path,
+    sub: (s.engine.bundled ? 'Comes with Wanwave: ' : 'Your own copy: ') + s.engine.path,
     buttons: [['Use a different sd-cli', () => tw.pickFile('engine').then(renderSetup)], ...(s.engine.bundled ? [] : [['Use the built-in one', () => tw.forget('engine').then(renderSetup)]])]
   }));
   const box = $('slots');
@@ -343,7 +358,7 @@ function renderSetup(s) {
   for (const key of SLOT_ORDER) {
     const sl = s.slots[key];
     const size = s.sizes[key];
-    const est = typeof size === 'number' ? size : size[key === 'textEncoder' ? s.teQuant : s.quant];
+    const est = typeof size === 'number' ? size : size[key === 'textEncoder' ? s.teQuant : key.endsWith('14') ? s.quant14 : s.quant];
     const d = sl.dl;
     let sub = sl.ok ? `${sl.path} · ${gb(sl.size)}` : `${REQUIRED_NOTE[key]} · about ${est} GB · ${sl.license}`;
     let buttons = sl.ok
@@ -365,8 +380,7 @@ function renderSetup(s) {
     else if (!sl.ok && d && d.error && !d.paused) row.querySelector('.path').classList.add('err');
     box.append(row);
   }
-  const ready = s.engine.ok && s.slots.textEncoder.ok && s.slots.vae.ok && (s.slots.turbo.ok || s.slots.standard.ok);
-  $('setupDot').classList.toggle('ok', ready);
+  $('setupDot').classList.toggle('ok', isReady(s));
   updateLabels();
 }
 
@@ -415,6 +429,7 @@ tw.onDownload(d => {
   showBar(row, sl.dl);
 });
 $('quant').addEventListener('change', () => tw.setSettings({ quant: $('quant').value }).then(renderSetup));
+$('quant14').addEventListener('change', () => tw.setSettings({ quant14: $('quant14').value }).then(renderSetup));
 $('teQuant').addEventListener('change', () => tw.setSettings({ teQuant: $('teQuant').value }).then(renderSetup));
 document.querySelectorAll('[data-folder]').forEach(b => b.addEventListener('click', () => tw.pickFolder(b.dataset.folder).then(renderSetup)));
 $('checkEngine').addEventListener('click', async () => {
@@ -458,11 +473,8 @@ async function renderHistory() {
 
 // ---------- start ----------
 loadForm();
-if (!localStorage.getItem('tw-form')) applyQuality();
 refreshStatus().then(() => {
-  const s = state.status;
-  const ready = s.engine.ok && s.slots.textEncoder.ok && s.slots.vae.ok && (s.slots.turbo.ok || s.slots.standard.ok);
-  if (!ready) showTab('setup');
+  if (!isReady(state.status)) showTab('setup');
 });
 updateLabels();
 window.__tw = { state, setImage, framesToVideo, buildRequest, showTab, play };

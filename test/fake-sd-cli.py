@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand-in for sd-cli used only for testing Tweenwave's plumbing.
+"""Stand-in for sd-cli used only for testing Wanwave's plumbing.
 It speaks the same command line and progress format, but instead of Wan it
 makes a simple blend between the start and end image (no AI)."""
 import sys, os, time, math
@@ -22,11 +22,17 @@ end = Image.open(end_path).convert('RGB').resize((w, h)) if end_path else None
 delay = float(os.environ.get('FAKE_STEP_DELAY', '0.15'))
 
 print(f"[INFO ] loading from '{opt('--diffusion-model')}' --- fake")
-print('[INFO ] sampling started: method=euler, steps=%d --- fake' % steps, flush=True)
-for s in range(1, steps + 1):
-    time.sleep(delay)
-    bar = '=' * int(30 * s / steps)
-    print(f"  |{bar:<30}| {s}/{steps} - {delay:.2f}s/it", flush=True)
+def bars(n):
+    for s in range(1, n + 1):
+        time.sleep(delay)
+        bar = '=' * int(30 * s / n)
+        print(f"  |{bar:<30}| {s}/{n} - {delay:.2f}s/it", flush=True)
+
+bars(4)  # the real engine shows the same bar while it reads the drawings
+high = int(opt('--high-noise-steps', 0))
+for n in ([high] if high else []) + [steps]:
+    print('[I] sampling started: method=euler, steps=%d --- fake' % n, flush=True)
+    bars(n)
 if os.environ.get('FAKE_OOM'):
     print('ggml_vulkan: Device memory allocation of size 123 failed. ErrorOutOfDeviceMemory', flush=True)
     sys.exit(1)

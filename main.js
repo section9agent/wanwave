@@ -5,11 +5,15 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const plan = require('./src/lib/plan');
-const { CATALOG, resolveHf, findLocal } = require('./src/lib/models');
+const { CATALOG, NEEDS, quantSetting, resolveHf, findLocal } = require('./src/lib/models');
 const { download, getJson, plainError } = require('./src/lib/download');
 const { Job, explainExit } = require('./src/lib/engine');
+const { keepOld } = require('./src/lib/rename');
 
-if (process.env.TWEENWAVE_USERDATA) app.setPath('userData', process.env.TWEENWAVE_USERDATA);
+const OLD_NAME = 'Tweenwave'; // what the app was called up to 1.1.0
+
+if (process.env.WANWAVE_USERDATA) app.setPath('userData', process.env.WANWAVE_USERDATA);
+else app.setPath('userData', keepOld(app.getPath('userData'), path.join(app.getPath('appData'), OLD_NAME), 'settings.json', 'models'));
 
 let win;
 let job = null;
@@ -19,12 +23,14 @@ const dlState = {}; // per slot: { active, got, total } while downloading, { err
 // ---------- settings ----------
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function defaults() {
+  const videos = app.getPath('videos') || app.getPath('home');
   return {
     modelsDir: path.join(app.getPath('userData'), 'models'),
-    outputDir: path.join(app.getPath('videos') || app.getPath('home'), 'Tweenwave'),
+    outputDir: keepOld(path.join(videos, 'Wanwave'), path.join(videos, OLD_NAME)),
     enginePath: '',
     quant: 'Q4_K_M',
-    teQuant: 'Q4_K_M',
+    quant14: 'Q2_K',
+    teQuant: 'Q3_K_S',
     files: {},
     forgotten: {}, // slots the user pressed Forget on: don't pick them up again by name
     lastSpeed: null
@@ -53,7 +59,7 @@ function modelNames() {
 }
 function lookInFolder(key, names) {
   if (settings.forgotten && settings.forgotten[key]) return {};
-  return findLocal(key, names, key === 'textEncoder' ? settings.teQuant : settings.quant);
+  return findLocal(key, names, settings[quantSetting(key)]);
 }
 
 // Which file a model slot points to: one the user picked or downloaded, or else
@@ -81,7 +87,7 @@ function statusOf() {
   return {
     engine: { path: e, ok: fs.existsSync(e), bundled: !settings.enginePath },
     slots,
-    quant: settings.quant, teQuant: settings.teQuant,
+    quant: settings.quant, quant14: settings.quant14, teQuant: settings.teQuant,
     modelsDir: settings.modelsDir, outputDir: settings.outputDir,
     ram: Math.round(os.totalmem() / 1073741824), platform: process.platform,
     sizes: Object.fromEntries(Object.entries(CATALOG).map(([k, v]) => [k, v.sizes ? v.sizes : v.size])),
@@ -93,7 +99,7 @@ function statusOf() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 980, minHeight: 680,
-    backgroundColor: '#070b1e', title: 'Tweenwave',
+    backgroundColor: '#070b1e', title: 'Wanwave',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
@@ -104,7 +110,7 @@ function createWindow() {
 app.whenReady().then(() => {
   settings = loadSettings();
   createWindow();
-  if (process.env.TWEENWAVE_SELFTEST) require('./test/selftest-main')(win, ipcMain);
+  if (process.env.WANWAVE_SELFTEST) require('./test/selftest-main')(win, ipcMain);
 });
 app.on('window-all-closed', () => { if (job) job.cancel(); app.quit(); });
 
@@ -140,7 +146,14 @@ ipcMain.handle('image:pick', async () => {
 // ---------- settings + setup ----------
 ipcMain.handle('setup:status', () => statusOf());
 ipcMain.handle('settings:set', (_e, patch) => {
-  for (const k of ['quant', 'teQuant', 'modelsDir', 'outputDir', 'enginePath']) if (k in patch) settings[k] = patch[k];
+  // A different 14B size means two different files: stop pointing at the old ones
+  // we downloaded, so Setup offers the new size. Files the user picked stay put.
+  if ('quant14' in patch && patch.quant14 !== settings.quant14) {
+    for (const k of ['high14', 'low14']) {
+      if (settings.files[k] && path.dirname(settings.files[k]) === settings.modelsDir) delete settings.files[k];
+    }
+  }
+  for (const k of ['quant', 'quant14', 'teQuant', 'modelsDir', 'outputDir', 'enginePath']) if (k in patch) settings[k] = patch[k];
   saveSettings(settings);
   return statusOf();
 });
@@ -174,7 +187,7 @@ ipcMain.handle('setup:pickFolder', async (_e, which) => {
 ipcMain.handle('setup:download', async (_e, key) => {
   if (downloads.has(key)) return statusOf();
   const entry = CATALOG[key];
-  const quant = key === 'textEncoder' ? settings.teQuant : settings.quant;
+  const quant = settings[quantSetting(key)];
   const ctrl = new AbortController();
   downloads.set(key, ctrl);
   delete settings.forgotten[key];
@@ -225,17 +238,20 @@ ipcMain.handle('engine:check', () => new Promise(resolve => {
 ipcMain.handle('job:start', async (_e, req) => {
   if (job) return { ok: false, error: 'A clip is already being made. Wait for it to finish, or press Stop.' };
   const st = statusOf();
-  const modelKey = req.quality === 'standard' ? 'standard' : 'turbo';
-  const needed = [[modelKey, modelKey === 'standard' ? 'the Standard Wan model' : 'the Turbo Wan model'],
-    ['textEncoder', 'the text reader'], ['vae', 'the Wan 2.2 VAE']];
-  if (req.decoder === 'tiny') needed.push(['tae', 'the tiny decoder']);
+  const family = NEEDS[req.quality] ? req.quality : 'turbo';
+  const is14 = family === 'fourteen';
+  const NAMES = { high14: 'the 14B model part 1', low14: 'the 14B model part 2', turbo: 'the Turbo Wan model', standard: 'the Standard Wan model',
+    textEncoder: 'the text reader', vae: 'the Wan 2.2 VAE', vae21: 'the Wan 2.1 VAE', tae: 'the tiny decoder', tae21: 'the tiny decoder for 14B' };
+  const tiny = req.decoder !== 'tiny' ? null : is14 ? 'tae21' : 'tae';
+  const needed = [...NEEDS[family]].map(k => [k, NAMES[k]]);
+  if (tiny) needed.push([tiny, NAMES[tiny]]);
   const missing = needed.filter(([key]) => !st.slots[key].ok).map(([key, name]) => {
     const d = st.slots[key].dl;
     if (d && d.active) return { name, state: 'downloading', percent: d.total ? Math.floor(100 * d.got / d.total) : 0 };
     if (d && d.error && !d.paused) return { name, state: 'failed', reason: d.error };
     return { name, state: 'missing' };
   });
-  if (!st.engine.ok) return { ok: false, setup: true, error: 'The engine file is missing. Open the Setup tab, or unzip Tweenwave again.' };
+  if (!st.engine.ok) return { ok: false, setup: true, error: 'The engine file is missing. Open the Setup tab, or unzip Wanwave again.' };
   if (missing.length) return { ok: false, setup: true, error: plan.missingMessage(missing) };
 
   const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
@@ -244,10 +260,11 @@ ipcMain.handle('job:start', async (_e, req) => {
     ...req,
     appVersion: app.getVersion(),
     enginePath: enginePath(),
-    diffusionModel: st.slots[modelKey].path,
+    diffusionModel: st.slots[is14 ? 'low14' : family].path,
+    highNoiseModel: is14 ? st.slots.high14.path : null,
     textEncoder: st.slots.textEncoder.path,
-    vae: st.slots.vae.path,
-    tae: req.decoder === 'tiny' ? st.slots.tae.path : null,
+    vae: st.slots[is14 ? 'vae21' : 'vae'].path,
+    tae: tiny ? st.slots[tiny].path : null,
     jobDir
   };
   job = new Job(opts, { event: (type, data) => send('job:event', { type, data }), prepImage });
@@ -267,7 +284,7 @@ ipcMain.handle('job:cancel', () => { if (job) job.cancel(); return true; });
 
 // A preview job: just prepares the two images at the right size, no AI.
 ipcMain.handle('preview:prep', async (_e, req) => {
-  const dir = path.join(app.getPath('temp'), 'tweenwave-preview');
+  const dir = path.join(app.getPath('temp'), 'wanwave-preview');
   fs.mkdirSync(dir, { recursive: true });
   const start = path.join(dir, 'start.png');
   await prepImage(req.startImage, start, req.width, req.height);
@@ -279,7 +296,7 @@ ipcMain.handle('preview:prep', async (_e, req) => {
 // Only files inside the output folder or the preview folder can be read or written.
 function allowed(p) {
   const r = path.resolve(p);
-  const roots = [path.resolve(settings.outputDir), path.resolve(app.getPath('temp'), 'tweenwave-preview')];
+  const roots = [path.resolve(settings.outputDir), path.resolve(app.getPath('temp'), 'wanwave-preview')];
   return roots.some(root => r === root || r.startsWith(root + path.sep));
 }
 ipcMain.handle('file:read', (_e, p) => { if (!allowed(p)) throw new Error('Not allowed'); return fs.readFileSync(p); });

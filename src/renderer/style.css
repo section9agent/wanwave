@@ -78,7 +78,7 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .prog-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .bar { height: 10px; border-radius: 6px; background: rgba(58, 180, 255, .12); margin-top: 8px; overflow: hidden; }
 #barFill { height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--pink)); box-shadow: 0 0 12px var(--pink); transition: width .3s; }
-.error-box { border-color: var(--danger); color: #ffd0da; white-space: pre-wrap; }
+.error-box { border-color: var(--danger); color: #ffd0da; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .log { margin-top: 12px; }
 .log summary { cursor: pointer; color: var(--muted); }
 .log pre, .out { max-height: 220px; overflow: auto; background: #02040f; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 11.5px/1.35 Consolas, monospace; color: #9fc6ff; white-space: pre-wrap; }

@@ -41,7 +41,7 @@ module.exports = function (win) {
       await js(`__tw.showTab('make')`);
       await js(`__tw.setImage('start', ${JSON.stringify(path.join(testDir, 'start.png'))})`);
       await js(`__tw.setImage('end', ${JSON.stringify(path.join(testDir, 'end.png'))})`);
-      await js(`document.getElementById('prompt').value = 'the chrome ball rolls to the right as the sun sets into night'; document.getElementById('seconds').value = 12; document.getElementById('seconds').dispatchEvent(new Event('input')); document.getElementById('seed').value = 7;`);
+      await js(`document.getElementById('prompt').value = 'A chrome ball on a neon grid. (0:00-0:03) The ball rolls to the right. (0:03-0:08) The sun sets into night. (0:08-0:10) The stars come out.'; document.getElementById('seconds').value = 12; document.getElementById('seconds').dispatchEvent(new Event('input')); document.getElementById('seed').value = 7;`);
       await wait(300);
       await shot('02-make-filled.png');
       await js(`document.getElementById('go').click()`);
@@ -57,6 +57,11 @@ module.exports = function (win) {
       const res = await js(`document.getElementById('resultText').textContent`);
       log('result: ' + res);
       if (err) log('error: ' + err);
+      // Each part must have been given its own movement and nobody else's.
+      const clips = path.join(process.env.WANWAVE_USERDATA, 'clips');
+      const dir = fs.readdirSync(clips).sort().pop();
+      const asked = [...fs.readFileSync(path.join(clips, dir, 'engine-log.txt'), 'utf8').matchAll(/ -p "((?:[^"\\\\]|\\\\.)*)"/g)].map(m => m[1]);
+      asked.forEach((t, i) => log(`part ${i + 1} was asked: ${t}`));
       await shot('04-done.png');
       // Quick preview path, 3 seconds, no end image
       await js(`document.getElementById('seconds').value = 3; document.getElementById('seconds').dispatchEvent(new Event('input')); document.getElementById('preview').click()`);

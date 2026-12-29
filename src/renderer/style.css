@@ -109,3 +109,15 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .clip .actions { margin: 6px 10px 10px; }
 .clip .actions button { padding: 5px 10px; font-size: 12px; }
 .empty { color: var(--muted); text-align: center; padding: 60px; }
+
+/* How the app read the timings in the prompt */
+.hint { color: var(--muted); font-size: 12px; margin: 6px 0 10px; }
+.hint b { color: var(--cyan); font-weight: 600; }
+.timing { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--pink); border-radius: 8px; background: rgba(58, 180, 255, 0.06); font-size: 13px; }
+.timing-head { color: var(--blue); font-size: 11px; letter-spacing: 1.5px; margin-bottom: 6px; }
+.timing-row { display: flex; gap: 10px; padding: 3px 0; }
+.timing-row b { flex: 0 0 82px; color: var(--cyan); font-weight: 600; font-variant-numeric: tabular-nums; }
+.timing-row span { min-width: 0; overflow-wrap: anywhere; }
+.timing-foot { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.timing-foot button { padding: 3px 10px; font-size: 12px; margin-left: 6px; }
+.timing-row.lands span::after { content: ' \2192  lands on your end image'; color: var(--pink); }

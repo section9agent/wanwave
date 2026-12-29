@@ -6,6 +6,20 @@ frames in between, on your own computer, offline once the model files are downlo
 It runs Wan 2.2 through **stable-diffusion.cpp** (MIT licence) with Vulkan, which covers
 built-in Radeon graphics (such as the Vega 7) and the Steam Deck.
 
+## New in 1.2.0
+
+- **Times in the prompt work.** Write `0-2s: she waves. 2-4s: she jumps.` A longer clip is made in parts, and
+  before this every part was handed the whole prompt. Each part starts its own clock at zero, so all of them
+  were told to begin the list from the top, which gives the later movements little chance. Now each part is
+  told only what happens in its own stretch of the clip.
+- **Brackets are safe.** To the engine, `(0:05-0:10)` meant "say 0:05-0 ten times louder than everything
+  else". In a test, that wiped out a jump completely. Now brackets are just brackets, and line breaks no
+  longer turn into a junk word.
+- **The end drawing no longer overrules your words.** "Jumps high into the air" with an end drawing that stands
+  on the ground gave no jump at all, just the arm moving to its last pose. Now the app adds one sentence for the
+  model, "Then it moves smoothly into the final pose." Same drawings, same second: it jumps and lands.
+- **It shows how it read your times** under the prompt box, before you spend an hour rendering.
+
 ## New in 1.1.2
 
 - **Setup shows the model size you really have.** Before, the menu could say Q8 while the app
@@ -32,7 +46,7 @@ Coming from 1.0.x: close the old app, unzip the new one, open Setup and download
 ## Install
 
 **Windows (Vivobook)**
-1. Unzip `Wanwave-1.1.2-win.zip` anywhere, for example `Documents\Wanwave`.
+1. Unzip `Wanwave-1.2.0-win.zip` anywhere, for example `Documents\Wanwave`.
 2. Run `Wanwave.exe`. Windows SmartScreen may warn because the app isn't signed:
    choose More info, then Run anyway.
 3. If the engine check on Setup says the Visual C++ runtime is missing, install the free
@@ -41,7 +55,7 @@ Coming from 1.0.x: close the old app, unzip the new one, open Setup and download
 4. Keep the AMD graphics driver up to date. The Vulkan support comes from it.
 
 **Steam Deck (Desktop Mode)**
-1. Copy `Wanwave-1.1.2.AppImage` to the Deck (for example into `~/Applications`).
+1. Copy `Wanwave-1.2.0.AppImage` to the Deck (for example into `~/Applications`).
 2. Right-click it, Properties, Permissions, tick "Is executable". Then double-click it.
 3. Optional: in Steam, Add a Non-Steam Game, and pick the AppImage, to launch it from Game Mode.
 
@@ -63,10 +77,29 @@ Your first clip tells you, and the app bases its time guesses on it after that.
 - Twice the length or twice the picture area takes more than twice as long.
 - Close browsers and games first. On the Vivobook, memory is tight.
 
+## Writing a prompt it follows
+
+Measured with one drawing and one seed, so take it as good advice and not a promise.
+
+- **Say what you'd see**, not what it means: "her shoulders drop and she looks at the floor", not "she's sad".
+- **Say how it gets to your end drawing**: "she jumps, then lands and waves". The app adds a general sentence about
+  ending in the final pose, but you know how she gets there and it doesn't.
+- **Give each movement at least a second.**
+- **Write the times in** when it matters what happens when: `0-2s: she raises one arm above her head. 2-4s: she
+  turns to the left.` `(0:00-0:02)`, `at 3 seconds`, `for the first 2 seconds`, `2 seconds later` and
+  `frames 1-32` work too. Check the box under the prompt to see how it was read.
+  A real test: `0-1s: The character stands completely still. 1-2s: The character jumps high into the air with both
+  feet off the ground. 2-3s: The character lands on the ground and waves with one hand, smiling.` It stood still for
+  exactly one second, was in the air from about 1.4 to 1.8 seconds, and raised its hand from 2.1 seconds.
+- **Put what's true for the whole clip first**, or on its own line at the end: `The camera stays still.`
+- How fast a movement goes inside its time is up to the model. For exact poses at exact times, make short
+  clips between your own drawings.
+- The negative prompt does nothing while Guidance is 1, which is what the 4-step model is made for.
+
 ## Hand-drawn animation: what helps
 
 - Keep **2D animation** ticked, and describe one clear movement.
-- Don't go under 1 second with 14B. At half a second a big movement came out mangled and the colours went dull.
+- Don't go under 1 second with 14B. Big movements come out mangled, and the colours go dull.
 - Fast-moving lines can smudge for a frame or two. Try a larger size
   (480p), or a bigger 14B size on Setup if you have the memory.
 - **Decoder: Tiny** is many times faster and very close. **Full** is slower and truest to the lines.
@@ -80,8 +113,9 @@ If it still fails, send the engine log from the clip folder.
 
 Wan 2.2 makes about 5 seconds in one go. For longer clips Wanwave makes 5-second
 pieces: each piece starts on the last frame of the one before, and only the last
-piece aims at your end image. The pieces are joined with no repeated frames. You can
-switch to "one piece" under the length setting, but that uses far more memory.
+piece aims at your end image. If the prompt has times in it, the pieces are cut where a movement starts,
+and each one is told only what happens in its own stretch. The pieces are joined with no repeated
+frames. You can switch to "one piece" under the length setting, but that uses far more memory.
 
 ## Files
 

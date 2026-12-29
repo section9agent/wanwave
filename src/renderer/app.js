@@ -93,6 +93,7 @@ $('secondsNum').addEventListener('change', () => {
   const v = Math.min(15, Math.max(0.5, Number($('secondsNum').value) || 5));
   $('secondsNum').value = v; $('seconds').value = v; updateLabels(); saveForm();
 });
+$('prompt').addEventListener('input', updateLabels);
 $('dice').addEventListener('click', () => { $('seed').value = -1; saveForm(); });
 document.querySelectorAll('#tab-make input, #tab-make select, #tab-make textarea').forEach(el => el.addEventListener('change', () => { updateLabels(); saveForm(); }));
 
@@ -108,14 +109,62 @@ function updateLabels() {
   const frames = P.framesFor($('seconds').value, fps);
   const secs = P.secondsFor(frames, fps);
   $('secLabel').textContent = `${secs.toFixed(2).replace(/0$/, '')} s`;
-  const pieces = P.planPieces(frames, $('longMode').value, Number($('maxPiece').value));
+  const { timing, beats, pieces } = P.planClip({ prompt: $('prompt').value, seconds: $('seconds').value, fps, longMode: $('longMode').value, maxPieceFrames: Number($('maxPiece').value), endImage: !!state.end, quality: $('quality').value });
+  renderTimings(timing, beats, pieces, fps, secs);
   const size = currentSize();
   $('frameLabel').textContent = `${frames} frames · ${size.width}×${size.height}` + (pieces.length > 1 ? ` · ${pieces.length} pieces` : '');
   $('pieceNote').hidden = pieces.length < 2;
-  $('pieceNote').textContent = `This will be ${pieces.length} clips joined up. Each one starts from the last frame of the one before, so the picture gets rougher as it goes. For clean art, make short clips with your own drawing at each end.`;
+  $('pieceNote').textContent = `This will be ${pieces.length} clips joined up. Each one starts from the last frame of the one before, so the picture gets rougher as it goes. For clean art, make short clips with your own drawing at each end.`
+    + (timing ? '' : ' Every one of them gets your whole prompt, so to say what happens when, write the times in.');
   $('go').disabled = state.busy || !state.start;
   $('preview').disabled = state.busy || !state.start;
   renderEstimate(frames, pieces, size);
+}
+
+const ROOM = 0.9; // seconds. A second is enough to jump, land and reach the end drawing
+
+// Shows which movement lands in which part of the clip, so a misread timing is
+// visible before an hour of rendering and not after it.
+function renderTimings(timing, beats, pieces, fps, secs) {
+  $('timingBox').hidden = !timing;
+  $('timingHint').hidden = !!timing;
+  const lands = state.end && is14();
+  $('sayEnd').hidden = !(lands && $('prompt').value.trim());
+  if (!timing) return;
+  const n = f => String(+(f / fps).toFixed(2));
+  const line = (when, what) => {
+    const row = document.createElement('div'); row.className = 'timing-row';
+    const b = document.createElement('b'); b.textContent = when;
+    const t = document.createElement('span'); t.textContent = what;
+    row.append(b, t); return row;
+  };
+  $('timingRows').replaceChildren(...beats.map(b => {
+    const parts = pieces.filter(p => p.from < b.to && p.to > b.from).length;
+    const again = parts > 1 && b.text !== P.HOLD && b.text !== P.LAND;
+    return line(`${n(b.from)}\u2013${n(b.to)} s`, b.text + (again ? ` (Too long for one part, so it may happen ${parts === 2 ? 'twice' : parts + ' times'}.)` : ''));
+  }));
+  if (lands) $('timingRows').lastChild.classList.add('lands');
+  if (timing.always) $('timingRows').append(line('all along', timing.always));
+  const written = timing.beats[timing.beats.length - 1];
+  const end = Math.max(...timing.beats.map(b => b.to === null ? b.from + 1 : b.to));
+  const final = beats[beats.length - 1];
+  const room = (final.to - final.from) / fps;
+  let note = '', want = 0;
+  if (end > secs + 0.2) {
+    want = end;
+    note = `Your timings run to ${+end.toFixed(2)} s, but the clip is only ${+secs.toFixed(2)} s long.`;
+  } else if (lands && final.text !== P.LAND && room < ROOM) {
+    want = secs + 1 - room;
+    note = `The last movement has only ${+room.toFixed(2)} s, and it has to finish on your end image too. Give it a second or more.`;
+  } else if (!lands && written.to !== null && end < secs - 0.2) {
+    want = end;
+    note = `Nothing is written after ${+end.toFixed(2)} s, so everything holds still there.`;
+  }
+  want = Math.min(P.MAX_SECONDS, Math.ceil(want * 4) / 4);
+  $('timingNote').textContent = note;
+  $('timingFit').hidden = !want || want === secs;
+  $('timingFit').textContent = `Make it ${want} s`;
+  $('timingFit').onclick = () => { $('seconds').value = want; $('secondsNum').value = want; updateLabels(); saveForm(); };
 }
 
 // A rough time guess. After the first real clip it uses this computer's own speed.
@@ -208,7 +257,7 @@ tw.onJob(({ type, data }) => {
     state.piece = { index: 0, count: data.pieces.length };
   } else if (type === 'piece') {
     state.piece = { index: data.index, count: data.count };
-    $('pieceLabel').textContent = data.count > 1 ? `Piece ${data.index + 1} of ${data.count} (${data.frames} frames)` : `${data.frames} frames`;
+    $('pieceLabel').textContent = (data.count > 1 ? `Piece ${data.index + 1} of ${data.count} (${data.frames} frames)` : `${data.frames} frames`) + (data.text ? `: ${data.text}` : '');
     setProgress(data.index / data.count);
   } else if (type === 'phase') {
     $('phase').textContent = data.phase;

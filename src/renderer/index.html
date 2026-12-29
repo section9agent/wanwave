@@ -40,8 +40,15 @@
 
       <label class="field">
         <span>What happens between them</span>
-        <textarea id="prompt" rows="3" placeholder="e.g. the fox turns its head to the right and smiles, the camera stays still"></textarea>
+        <textarea id="prompt" rows="4" placeholder="e.g. the fox turns its head to the right and smiles, the camera stays still"></textarea>
       </label>
+      <p class="hint" id="timingHint">Want something at a set time? Write it like <b>0-2s: she waves. 2-4s: she jumps.</b>
+        <span id="sayEnd" hidden>With an end image, say how it gets there too: <b>she jumps, then lands and waves.</b></span></p>
+      <div class="timing" id="timingBox" hidden>
+        <div class="timing-head">HOW I READ YOUR TIMINGS</div>
+        <div id="timingRows"></div>
+        <div class="timing-foot"><span id="timingNote"></span> <button class="ghost" id="timingFit" hidden></button></div>
+      </div>
 
       <div class="checks">
         <label><input type="checkbox" id="animation" checked> 2D animation (keep it flat and hand-drawn)</label>

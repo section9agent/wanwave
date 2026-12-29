@@ -88,8 +88,7 @@ class Job {
   async run() {
     const o = this.o;
     const t0 = Date.now();
-    const total = plan.framesFor(o.seconds, o.fps);
-    const pieces = plan.planPieces(total, o.longMode, o.maxPieceFrames);
+    const { total, timing, pieces } = plan.planClip(o);
     const jobDir = o.jobDir;
     const inputs = path.join(jobDir, 'inputs');
     const frames = path.join(jobDir, 'frames');
@@ -112,6 +111,8 @@ class Job {
       prompt: o.prompt, negative: o.cfg > 1 ? o.negative : '', seconds: plan.secondsFor(total, o.fps),
       fps: o.fps, frames: total, width: o.width, height: o.height, quality: o.quality,
       steps: o.steps, cfg: o.cfg, shift: o.shift, lowMem: !!o.lowMem, animation: !!o.animation, onTwos: !!o.onTwos, scheduler: o.highNoiseModel ? '14b-exact' : 'simple', seed: baseSeed, pieces: pieces.map(p => p.frames),
+      // What each part was asked to do, when the prompt had timings in it.
+      timings: timing ? pieces.map(p => ({ from: p.from / o.fps, to: p.to / o.fps, prompt: p.prompt })) : null,
       model: path.basename(o.diffusionModel), highNoiseModel: o.highNoiseModel ? path.basename(o.highNoiseModel) : null, textEncoder: path.basename(o.textEncoder),
       decoder: o.tae ? path.basename(o.tae) : path.basename(o.vae), device: o.device,
       startImage: o.startImage, endImage: o.endImage || null
@@ -127,9 +128,10 @@ class Job {
       const dir = path.join(jobDir, 'pieces', `piece-${piece.index + 1}`);
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
-      this.emit('piece', { index: piece.index, count: pieces.length, frames: piece.frames });
+      this.emit('piece', { index: piece.index, count: pieces.length, frames: piece.frames, text: piece.text || '' });
       const args = plan.buildArgs({
         ...o,
+        prompt: piece.prompt,
         startImage: pieceStart,
         endImage: isLast ? end : null,
         frames: piece.frames,

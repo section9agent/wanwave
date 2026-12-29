@@ -16,7 +16,7 @@ What its public code shows (constants.py and app.py, read December 2026):
   "WAMU ... WAN2.2_I2V_LIGHTNING" merges (about six; no licence or notes on them). So there is no single
   exact file to match. They are 14B with a few-step speed-up merged in, which is what we use too.
 
-## Where the app is: v1.1.2
+## Where the app is: v1.2.0
 - 14B with first + last drawing is a model choice and the default. 5B Turbo and Standard are still there.
 - Files: jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF, folders high_noise_260412 and low_noise_260412
   (lightx2v's 4-step models, Apache 2.0). No LoRAs needed. Wan **2.1** VAE and taew2_1, not the 2.2 ones.
@@ -33,6 +33,37 @@ What its public code shows (constants.py and app.py, read December 2026):
   peak 5.8 / 7.0 / 9.2 GB on the processor, similar speed. Q2_K is visibly blotchy. Don't recommend it for flat art.
 - It does run on the owner's Windows laptop (they rendered a 10.5 s clip at 352x640, Q2_K, 4 pieces). Not timed yet.
 - NOT timed on the target Vivobook or Deck. tools/prove-14b.ps1 and tools/prove-14b.sh do that in one command.
+
+## What makes it follow the prompt (measured, 14B Q3_K_S, guidance 1, one drawing, one seed)
+How far the head rises for "jumps high into the air with both feet off the ground":
+- No end drawing, 1 s: 34 px. "Turns around and walks away to the left" walked out of frame. It listens.
+- End drawing 1 s away: 0 px (480x288) and 1 px (400x240), straight to the last pose. The words end in the air, the
+  drawing stands on the ground, and the drawing wins. Same second, words that end where the drawing does:
+  "..., then lands and waves" 32 px, "... Then it moves smoothly into the final pose." 41 px (43 with "and stops"),
+  all land. So buildArgs adds that sentence (ENDS) for the part that has the end drawing. After a list with times
+  it does no harm: "0-1 seconds: jumps... 1-2 seconds: lands and waves..." plus the "and stops" one kept its times.
+  Then the finished app, start to finish, with that plain "jumps high..." sentence and 1 s (7 min 16 s on 4 cores): 41 px,
+  a star jump, in the air 0.25-0.6 s, lands and ends on the drawing. Flaw: the lowering arm smudges around 0.9 s.
+- End drawing 2 s away, "..., then lands and waves": 41 px, lands, reaches the pose, in the right order.
+- The same 2 s with times in brackets, "(0:00-0:08) ... (0:08-0:10) ...": 1 px, the jump is gone. The engine reads
+  brackets as volume (common.cpp and util.cpp, parse_prompt_attention): "0:08-0" at 10x. The same text with the
+  brackets escaped: 41 px again. plainText() in plan.js escapes them.
+- It can keep time inside one part: "0-1 seconds: ... stands completely still. 1-2 seconds: ... jumps" began to
+  move two frames after the 1 second mark.
+- But every part starts its own clock at zero, and up to 1.1.2 every part got the whole list. Now readTimings reads
+  the times, chooseCuts cuts where a movement starts, and planTimed gives each part its own stretch, counted from 0.
+- The app's own code with the real model, start to finish (400x240, 49 frames in parts of 17 + 33, end drawing, tiny
+  decoder, 25 min on 4 cores): "0-1s: stands completely still. 1-2s: jumps high into the air... 2-3s: lands... and
+  waves" came out in that order and on time. 0 px of movement in the first second, a small crouch at 1.1 s, in the air
+  1.4-1.8 s, hand up from 2.1 s. Nothing jumps at the join. Flaws: one eye is off for two frames after the landing,
+  and the sky ends about 5% darker than drawn. That was just before ENDS went in; the motion half of the second part
+  was run again with it. The old way of splitting was not run for comparison.
+- 14B learned from 16 fps video, 5B from 24. In a 24 fps clip the times are converted to the model's own seconds
+  (planTimed, pace). That follows from how they were trained. It hasn't been rendered.
+- The engine's text reader has no line break in its word list, so each one becomes an unknown word (its own code
+  says "TODO: nmt-nfkc"). The original turns it into a space, and so does plainText().
+- `guidance_schedule` counts steps separately in each half, so guidance can't be raised for the motion half alone
+  from the command line. The engine's script mode (`-M dgl`) can do it.
 
 ## Traps already found
 - `--disable-prefetch` is needed. Without it the engine reads the second half early: about 10 GB peak.
@@ -56,7 +87,9 @@ What its public code shows (constants.py and app.py, read December 2026):
 
 ## Code map
 main.js (windows, jobs), preload.js, src/lib/{plan,engine,models,download}.js, src/renderer/ (screens, MP4 encoding),
-test/ (plan.test.js; run-selftest.sh drives the window with a fake engine), tools/ (proof scripts). `npm install`, `npm test`, `npm start`, `npm run dist:win|dist:linux`.
+test/ (plan.test.js; run-selftest.sh drives the window with a fake engine), tools/ (proof scripts).
+In plan.js, timings go findTimes / findRelative / readLengths -> readTimings -> layBeats -> chooseCuts -> planTimed. People
+write times in dozens of ways, so every misreading that gets fixed also gets a line in plan.test.js. `npm install`, `npm test`, `npm start`, `npm run dist:win|dist:linux`.
 Not in the repo: node_modules, and the engine, which belongs in engine/win and engine/linux (stable-diffusion.cpp
 Vulkan release builds; 1.0.x used master-1254-25168e5, 1.1.0 uses master-1352-400a530). The Windows engine needs the VC++ 2015-2022 x64 runtime.
 

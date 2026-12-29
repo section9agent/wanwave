@@ -96,6 +96,121 @@ assert.strictEqual(p.slug('A cat Jumps over the moon!!'), 'a-cat-jumps-over-the-
   assert.ok(!p.memoryMessage('frames', true).includes('Set Size to 360p'));
   assert.deepEqual(p.pickSize('720p', 'auto', 1920, 1080), { width: 1280, height: 704, shape: 'landscape' });
 }
+// Brackets in a prompt are volume knobs to the engine, so they go over as plain text
+assert.strictEqual(p.plainText('(0:05-0:10) she says \u201chi\u201d\n\n[loud] BREAK c:\\a'), '\\(0:05-0:10\\) she says "hi" \\[loud\\] break c:\\\\a');
+const said = o => { const a = p.buildArgs({ diffusionModel: 'm', vae: 'v', textEncoder: 't', startImage: 's', width: 1, height: 1, frames: 5, fps: 16, steps: 4, cfg: 1, seed: 1, outputPattern: 'o', ...o }); return a[a.indexOf('-p') + 1]; };
+assert.strictEqual(said({ prompt: '(0:03-0:05) she\njumps' }), '\\(0:03-0:05\\) she jumps');
+assert.ok(said({ prompt: 'she jumps', animation: true }).startsWith('she jumps. Flat 2D'));
+
+// Timings in the prompt: the many ways people write them
+const beats = t => { const r = p.readTimings(t); return r && r.beats.map(b => `${b.from}-${b.to === null ? '' : b.to} ${b.text}`); };
+const three = ['0-3 She waves.', '3-5 She turns.', '5-10 She jumps.'];
+for (const t of [
+  '0-3s: she waves. 3-5s: she turns. 5-10s: she jumps.',
+  '(0:00-0:03) she waves. (0:03-0:05) she turns. (0:05-0:10) she jumps.',
+  '0:00 \u2013 0:03 she waves\n0:03 \u2013 0:05 she turns\n0:05 \u2013 0:10 she jumps',
+  '[0-3 sec] she waves, [3-5 sec] she turns, [5-10 sec] she jumps',
+  'From 0 to 3 seconds she waves, then from 3 to 5 seconds she turns, and from 5 to 10 seconds she jumps',
+  'seconds 0-3: she waves; seconds 3-5: she turns; seconds 5-10: she jumps',
+  'she waves (0-3s), then she turns (3-5s), then she jumps (5-10s)',
+  '0-3: she waves 3-5: she turns 5-10: she jumps',
+  '- 0s-3s: she waves\n- 3s-5s: she turns\n- 5s-10s: she jumps'
+]) assert.deepStrictEqual(beats(t), three, t);
+assert.deepStrictEqual(beats('She waves. At 3 seconds she jumps.'), ['0-3 She waves.', '3- She jumps.']);
+assert.deepStrictEqual(beats('at the 3 second mark, she jumps'), ['3- She jumps.']);
+assert.deepStrictEqual(beats('(at 0 seconds: she waves) (at 2.5 seconds: she jumps)'), ['0- She waves.', '2.5- She jumps.']);
+assert.strictEqual(p.readTimings('A girl in red. 0-2s: she waves. 2-4s: she jumps.').always, 'A girl in red.');
+assert.strictEqual(p.readTimings('0-2s: she waves\n2-4s: she jumps\nThe camera stays still').always, 'The camera stays still.');
+// Lengths of time, counts, clock times and shapes are not spots on the clip's clock
+for (const t of ['', 'she jumps', 'The fox turns its head for 2 seconds while the leaves fall', 'she jumps for joy', 'the next 3 birds fly', 'a 3 second pause, then 2 birds fly 2-3 feet up',
+  '1. she waves 2. she jumps', 'a 16:9 video, 24 fps, he waves at 1:05 pm', 'she holds up 2-3 fingers', 'the year 1984', '0:03 she jumps, 0:01 she waves']) assert.strictEqual(p.readTimings(t), null, t);
+
+// The way people say it out loud
+const told = (t, s = 10) => { const r = p.readTimings(t, s); return r && r.beats.map(b => `${b.from}-${b.to === null ? '' : b.to} ${b.text}`); };
+assert.deepStrictEqual(told('For the first 2 seconds she waves. In the next three seconds she turns. In the last 2 seconds she jumps.'), ['0-2 She waves.', '2-5 She turns.', '8-10 She jumps.']);
+assert.deepStrictEqual(told('She waves for two seconds, then jumps for 1 second, then sits down for 3 seconds'), ['0-2 She waves.', '2-3 She jumps.', '3-6 She sits down.']);
+assert.deepStrictEqual(told('she waits for 2 seconds then jumps'), ['0-2 She waits.', '2- She jumps.']);
+assert.deepStrictEqual(told('The little fox waits for half a second before running off.'), ['0-0.5 The little fox waits.', '0.5- The little fox is running off.']);
+assert.deepStrictEqual(told('For 2 seconds she waves, then for 3 seconds she jumps'), ['0-2 She waves.', '2-5 She jumps.']);
+assert.deepStrictEqual(told('She waves. 3 seconds later she jumps. After another 2 seconds she sits.'), ['0-3 She waves.', '3- She jumps.', '5- She sits.']);
+assert.deepStrictEqual(told('from two to four seconds she jumps'), ['2-4 She jumps.']);
+
+// Other ways people write the same thing
+const read = (t, sec, fps) => { const r = p.readTimings(t, sec, fps); return r && [...r.beats.map(b => `${b.from}-${b.to === null ? '' : b.to} ${b.text}`), ...(r.always ? [`all ${r.always}`] : [])]; };
+const waveJump = ['0-2 She waves.', '2-4 She jumps.'];
+for (const t of ['She waves (0-2s), then she jumps (2-4s).', '[0s-2s] she waves [2s-4s] she jumps', '00:00 - 00:02 | she waves\n00:02 - 00:04 | she jumps',
+  '1. she waves (2 seconds) 2. she jumps (2 seconds)', 'She waves (2 seconds), then she jumps (2s).', 'First she waves for 2 seconds. Then she jumps for 2 seconds.',
+  'Frames 1-32: she waves. Frames 33-64: she jumps.']) assert.deepStrictEqual(read(t), waveJump, t);
+assert.deepStrictEqual(read('Frames 1-48: she waves. At frame 49 she jumps.', 4, 24), ['0-2 She waves.', '2- She jumps.'], 'frames count at the clip\'s own speed');
+assert.deepStrictEqual(read('0:00 she waves 0:02 she jumps'), ['0- She waves.', '2- She jumps.']);
+assert.deepStrictEqual(read('[2s] she blinks [4s] she smiles'), ['2- She blinks.', '4- She smiles.']);
+assert.deepStrictEqual(read('She waves (0-2s), then jumps (2-4s). The camera stays still.'), [...waveJump.slice(0, 1), '2-4 Jumps.', 'all The camera stays still.'].map(x => x.replace('Jumps', 'She jumps')), 'words first, times after');
+assert.deepStrictEqual(read('She waves (0-2s), then jumps.'), ['0-2 She waves.', '2- She jumps.']);
+assert.deepStrictEqual(read('She waves (0-2s) and jumps (2-4s) while the camera stays still.'), [...waveJump, 'all The camera stays still.']);
+for (const t of ['The camera stays still.', 'No camera movement.', 'Static camera.', 'She smiles the whole time.', "The background doesn't change.", 'Flat 2D style.'])
+  assert.deepStrictEqual(read(`0-2s: she waves. 2-4s: she jumps. ${t}`), [...waveJump, `all ${t}`]);
+assert.deepStrictEqual(read('0-2s: she waves. 2-4s: she jumps. The camera zooms in.'), ['0-2 She waves.', '2-4 She jumps. The camera zooms in.'], 'a camera move belongs to its own time');
+for (const t of ['She fills the frame 2 times', 'the camera frames 2 birds', 'She has 2 cats and 3 dogs. They run for 5 minutes.', 'a 16:9 shot at 1:05 pm']) assert.strictEqual(read(t), null, t);
+
+// Storyboard and chatbot styles
+for (const [text, want] of [
+  ['**0\u20132 seconds:** She looks down.\n**2\u20135 seconds:** She slowly lifts her head.\n\n**Style:** flat 2D, static camera.', ['0-2 She looks down.', '2-5 She slowly lifts her head.', 'all Style: flat 2D, static camera.']],
+  ['0:00 - 0:03 - it walks in\n0:03 - 0:05 - it looks around\n0:05 - 0:10 - it sits down', ['0-3 It walks in.', '3-5 It looks around.', '5-10 It sits down.']],
+  ['In the first second she blinks, then at the 3 second mark her head turns.', ['0-1 She blinks.', '3- Her head turns.']],
+  ['She blinks twice (0.5s-1.5s), tilts her head (2s-3s), and smiles (4s).', ['0.5-1.5 She blinks twice.', '2-3 She tilts her head.', '4- She smiles.']],
+  ['Between 2 and 4 seconds the hat falls off. After 4 seconds she looks at the hat.', ['2-4 The hat falls off.', '4- She looks at the hat.']],
+  ['By the 2-second mark, she has turned around. At 4s, she runs off.', ['2- She has turned around.', '4- She runs off.']],
+  ['0-2s she waves / 2-4s she jumps', waveJump], ['From second 0 to second 2 she waves. From second 2 to second 4 she jumps.', waveJump],
+  ['(2 sec) she waves (2 sec) she jumps', waveJump], ['Starting at 0 seconds she waves. Starting at 2 seconds she jumps.', ['0- She waves.', '2- She jumps.']],
+  ['She waves. 2 seconds in, she jumps.', ['0-2 She waves.', '2- She jumps.']], ['She waves until the 2 second mark, then jumps.', ['0-2 She waves.', '2- She jumps.']],
+  ['2 seconds: she waves. 3 seconds: she jumps. 2 seconds: she sits.', ['0-2 She waves.', '2-5 She jumps.', '5-7 She sits.']],
+  ['1s: she waves. 2s: she jumps.', ['1- She waves.', '2- She jumps.']], ['5s clip, she waves', null], ['12 fps, she waves', null], ['She counts 1, 2, 3 and jumps.', null],
+  ['She waves 3 times in 2 seconds and then nods.', null], ['a 3-second loop of a cat', null], ['between 2 and 4 birds fly past', null],
+]) assert.deepStrictEqual(read(text), want, text);
+
+// Who does it is carried over, but only onto things somebody does
+for (const [said, asked] of [['jumps', 'She jumps.'], ['jumps high into the air', 'She jumps high into the air.'], ['turns slowly to the left', 'She turns slowly to the left.'], ['raising her arm', 'She is raising her arm.'],
+  ['leaves fall around her', 'Leaves fall around her.'], ['eyes slowly close', 'Eyes slowly close.'], ['cats run past', 'Cats run past.'], ['lightning strikes', 'Lightning strikes.'], ['the cat jumps', 'The cat jumps.']])
+  assert.strictEqual(p.readTimings(`0-2s: she waves. 2-4s: ${said}.`).beats[1].text, asked);
+assert.strictEqual(p.readTimings('0-2s: a girl with glasses waves. 2-4s: jumps.').beats[1].text, 'Jumps.', 'not "A girl with jumps"');
+assert.strictEqual(p.readTimings('0-2s: the red fox slowly turns around. 2-4s: jumps.').beats[1].text, 'The red fox jumps.');
+assert.deepStrictEqual(read('Shot 1 (0-2s): she waves. Shot 2 (2-4s): she jumps.'), waveJump, 'labels are not drawn');
+assert.deepStrictEqual(read('A girl in red.\nTimeline:\n0-2s: she waves\n2-4s: she jumps'), [...waveJump, 'all A girl in red.']);
+
+// Laying them out: fewest parts, cut where a movement starts, clock restarted in each part
+const lay = (prompt, seconds, more) => p.planClip({ prompt, seconds, fps: 16, longMode: 'auto', maxPieceFrames: 49, ...more });
+const parts = c => c.pieces.map(x => `${x.from / 16}-${x.to / 16} ${x.prompt}`);
+assert.deepStrictEqual(parts(lay('0-3s: she waves. 3-5s: she turns. 5-10s: she jumps.', 10)), ['0-3 She waves.', '3-5 She turns.', '5-7.5 She jumps.', '7.5-10 She jumps.'], 'too long for one part');
+assert.deepStrictEqual(parts(lay('0-1s: she crouches. 1-2s: she jumps. 2-3s: she lands. 3-5s: she waves.', 5)),
+  ['0-2 0-1 seconds: She crouches. 1-2 seconds: She jumps.', '2-5 0-1 seconds: She lands. 1-3 seconds: She waves.'], 'short ones share a part, and of two equally good cuts the last part gets the longer half');
+assert.deepStrictEqual(parts(lay('0-2s: she waves. 2-4s: she jumps. 4-5s: she lands. 5-6s: she sits.', 6)).map(x => x.split(' ')[0]), ['0-2', '2-4', '4-6'], 'never cut inside a movement that fits');
+assert.deepStrictEqual(parts(lay('0-2s: she waves. 2-4s: she jumps.', 4, { longMode: 'single' })), ['0-4 0-2 seconds: She waves. 2-4 seconds: She jumps.'], 'in one go');
+assert.deepStrictEqual(parts(lay('At 1 second she jumps.', 3)), ['0-3 0-1 seconds: Everything holds still. 1-3 seconds: She jumps.']);
+assert.deepStrictEqual(parts(lay('0-2s: she waves. 2-4s: she jumps.', 1.5)), ['0-1.5 She waves.'], 'clip shorter than its timings');
+assert.deepStrictEqual(parts(lay('0-0.1s: she blinks. 0.1-2s: she jumps.', 2)), ['0-2 0-0.25 seconds: She blinks. 0.25-2 seconds: She jumps.'], 'nothing written gets lost');
+assert.deepStrictEqual(parts(lay('0-1s: she waves. 1.5-3s: she jumps.', 3)), ['0-3 0-1.5 seconds: She waves. 1.5-3 seconds: She jumps.'], 'small gap');
+assert.deepStrictEqual(parts(lay('she waves and jumps', 6)).map(x => x.replace(/^\S+ /, '')), ['she waves and jumps', 'she waves and jumps'], 'no timings: as before');
+assert.deepStrictEqual(parts(lay('0-1s: she waves. 1-2s: she jumps.', 2, { fps: 24, quality: 'fourteen' })).map(x => x.replace(/^\S+ /, '')), ['0-1.5 seconds: She waves. 1.5-3 seconds: She jumps.'], '14B counts 16 frames to a second, even in a 24 fps clip');
+assert.deepStrictEqual(parts(lay('0-1s: she waves. 1-2s: she jumps.', 2, { quality: 'fourteen' })), ['0-2 0-1 seconds: She waves. 1-2 seconds: She jumps.']);
+assert.deepStrictEqual(lay('Frame 0-16: she waves. Frame 16-32: she jumps.', 2).beats.map(b => `${b.from}-${b.to} ${b.text}`), ['0-16 She waves.', '16-32 She jumps.'], 'counting from frame 0 works too');
+// The end drawing
+assert.deepStrictEqual(lay('0-2s: she jumps.', 3, { endImage: 'e.png' }).beats.map(b => b.text), ['She jumps.', p.LAND], 'leftover time lands on the end drawing');
+assert.deepStrictEqual(lay('She waves. At 2 seconds she jumps.', 5, { endImage: 'e.png' }).beats.map(b => `${b.from / 16}-${b.to / 16} ${b.text}`), ['0-2 She waves.', '2-4 She jumps.', `4-5 ${p.LAND}`], 'open ending makes room to land');
+assert.deepStrictEqual(lay('0-2s: she waves. 2-4s: she jumps.', 4, { endImage: 'e.png' }).beats.map(b => b.text), ['She waves.', 'She jumps.'], 'timings given to the end are kept as written');
+// What goes to every part
+assert.deepStrictEqual(parts(lay('A girl in red. 0-3s: she waves. 3-6s: she jumps. The camera stays still.', 6)), ['0-3 A girl in red. The camera stays still. She waves.', '3-6 A girl in red. The camera stays still. She jumps.']);
+assert.strictEqual(p.readTimings('0-3s: she waves. 3-6s: the camera zooms in.').always, '', 'a movement of the camera is a movement');
+for (let s = 0.5; s <= 15; s += 0.25) for (const max of [49, 81]) for (const fps of [16, 24]) for (const endImage of ['', 'e.png']) {
+  const c = lay('0-1.3s: a. 1.3-1.9s: b. 4-9s: c. at 12s: d.', s, { fps, maxPieceFrames: max, endImage });
+  assert.strictEqual(c.pieces.reduce((n, x, i) => n + x.frames - (i ? 1 : 0), 0), c.total, `covers the clip: ${s}/${max}/${fps}`);
+  c.beats.forEach((b, i) => assert.ok(b.to > b.from && b.from === (i ? c.beats[i - 1].to : 0), 'no gaps'));
+  assert.strictEqual(c.beats[c.beats.length - 1].to, c.total - 1);
+  c.pieces.forEach((x, i) => {
+    assert.strictEqual((x.frames - 1) % 4, 0); assert.ok(x.frames <= max); assert.strictEqual(x.index, i);
+    assert.ok(c.pieces.length === 1 || x.frames >= 17, `no part too short: ${s}/${max}/${fps} ${x.frames}`);
+  });
+}
+
 console.log('plan tests passed');
 
 // ---------- 14B: first + last drawing ----------
@@ -117,6 +232,14 @@ console.log('plan tests passed');
   assert.deepEqual([at(a, '--steps'), at(a, '--high-noise-steps')], ['2', '2']);
   assert.ok(!a.includes('--scheduler') && !a.includes('--flow-shift'));
   assert.ok(!p.buildArgs({ ...base, highNoiseModel: null }).includes('--sigmas'), '5B is untouched');
+  // The part with the end drawing is told to end there, or the drawing overrules the words
+  const say = o => at(p.buildArgs({ ...base, ...o }), '-p');
+  assert.equal(say({ prompt: 'she jumps', animation: true }), `she jumps. ${p.ENDS} ${p.ANIMATION_STYLE}`);
+  assert.equal(say({ prompt: 'She jumps!' }), `She jumps! ${p.ENDS}`);
+  assert.equal(say({ prompt: 'she jumps', endImage: null }), 'she jumps', 'no end drawing, so nothing to land on');
+  assert.equal(say({ prompt: 'she jumps', highNoiseModel: null }), 'she jumps', '5B does not aim at the end drawing');
+  assert.equal(say({ prompt: `0-1 seconds: She jumps. 1-2 seconds: ${p.LAND}` }), `0-1 seconds: She jumps. 1-2 seconds: ${p.LAND}`, 'saying it once is enough');
+  assert.equal(say({ prompt: ' ' }), '', 'two drawings and no words');
 
   // Lines copied from a real 14B run. The first bar is the drawings being read, not a step.
   const run = p.trackRun(4);

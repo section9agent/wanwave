@@ -98,18 +98,19 @@ class Job {
 
     this.emit('phase', { phase: 'Getting your images ready' });
     const start = path.join(inputs, 'start.png');
-    await this.h.prepImage(o.startImage, start, o.width, o.height);
+    const whole = plan.wholeOf(o);
+    await this.h.prepImage(o.startImage, start, o.width, o.height, whole);
     let end = null;
     if (o.endImage) {
       end = path.join(inputs, 'end.png');
-      await this.h.prepImage(o.endImage, end, o.width, o.height);
+      await this.h.prepImage(o.endImage, end, o.width, o.height, whole);
     }
 
     const baseSeed = Number(o.seed);
     const info = {
       app: 'Wanwave', version: o.appVersion, made: new Date().toISOString(),
       prompt: o.prompt, negative: o.cfg > 1 ? o.negative : '', seconds: plan.secondsFor(total, o.fps),
-      fps: o.fps, frames: total, width: o.width, height: o.height, quality: o.quality,
+      fps: o.fps, frames: total, width: o.width, height: o.height, outWidth: o.outWidth || o.width, outHeight: o.outHeight || o.height, tier: o.tier, shape: o.shape, quality: o.quality,
       steps: o.steps, cfg: o.cfg, shift: o.shift, lowMem: !!o.lowMem, animation: !!o.animation, onTwos: !!o.onTwos, scheduler: o.highNoiseModel ? '14b-exact' : 'simple', seed: baseSeed, pieces: pieces.map(p => p.frames),
       // What each part was asked to do, when the prompt had timings in it.
       timings: timing ? pieces.map(p => ({ from: p.from / o.fps, to: p.to / o.fps, prompt: p.prompt })) : null,
@@ -150,15 +151,19 @@ class Job {
     this.emit('phase', { phase: 'Joining frames' });
     let n = 0;
     const out = [];
-    pieceDirs.forEach((dir, i) => {
-      const list = listFrames(dir);
-      list.forEach((f, j) => {
-        if (i > 0 && j === 0) return;
+    for (const [i, dir] of pieceDirs.entries()) {
+      for (const [j, f] of listFrames(dir).entries()) {
+        if (i > 0 && j === 0) continue;
         const dst = path.join(frames, `frame_${String(++n).padStart(4, '0')}.png`);
-        fs.copyFileSync(f, dst);
+        if (this.h.resizeFrame && o.outWidth) {
+          if (n % 4 === 1) this.emit('phase', { phase: `Saving at ${o.outWidth}×${o.outHeight} (${n} of ${total})` });
+          await this.h.resizeFrame(f, dst, o.outWidth, o.outHeight);
+          await new Promise(r => setImmediate(r)); // big pictures take a while; keep the window alive
+        }
+        else fs.copyFileSync(f, dst);
         out.push(dst);
-      });
-    });
+      }
+    }
     if (!o.keepPieces) fs.rmSync(path.join(jobDir, 'pieces'), { recursive: true, force: true });
     info.renderSeconds = Math.round((Date.now() - t0) / 1000);
     info.framesMade = out.length;

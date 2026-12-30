@@ -6,6 +6,18 @@ frames in between, on your own computer, offline once the model files are downlo
 It runs Wan 2.2 through **stable-diffusion.cpp** (MIT licence) with Vulkan, which covers
 built-in Radeon graphics (such as the Vega 7) and the Steam Deck.
 
+## New in 1.3.0
+
+- **The clip keeps your picture's shape and size.** Before, every picture was cropped to one of three fixed
+  shapes. A 4:3 drawing lost a fifth to a quarter of itself, and the video came out small. Now nothing is cut off,
+  and a 1600x1200 drawing gives a 1600x1200 video. The model still draws smaller than that (that's what the Size
+  choice is for) and the result is scaled up, so fine lines are softer than in your original. The line under
+  the length slider shows both sizes.
+- **It says so when something does get cut off**: a fixed shape, or an end image with another shape than the start.
+- **Long clips without times follow the order you wrote.** A clip made in parts gave every part your whole
+  prompt, so each one began the story again. Now the movements are spread over the clip, and you see how.
+- **Use these settings** on My clips brings back the size and shape too.
+
 ## New in 1.2.0
 
 - **Times in the prompt work.** Write `0-2s: she waves. 2-4s: she jumps.` A longer clip is made in parts, and
@@ -46,7 +58,7 @@ Coming from 1.0.x: close the old app, unzip the new one, open Setup and download
 ## Install
 
 **Windows (Vivobook)**
-1. Unzip `Wanwave-1.2.0-win.zip` anywhere, for example `Documents\Wanwave`.
+1. Unzip `Wanwave-1.3.0-win.zip` anywhere, for example `Documents\Wanwave`.
 2. Run `Wanwave.exe`. Windows SmartScreen may warn because the app isn't signed:
    choose More info, then Run anyway.
 3. If the engine check on Setup says the Visual C++ runtime is missing, install the free
@@ -55,7 +67,7 @@ Coming from 1.0.x: close the old app, unzip the new one, open Setup and download
 4. Keep the AMD graphics driver up to date. The Vulkan support comes from it.
 
 **Steam Deck (Desktop Mode)**
-1. Copy `Wanwave-1.2.0.AppImage` to the Deck (for example into `~/Applications`).
+1. Copy `Wanwave-1.3.0.AppImage` to the Deck (for example into `~/Applications`).
 2. Right-click it, Properties, Permissions, tick "Is executable". Then double-click it.
 3. Optional: in Steam, Add a Non-Steam Game, and pick the AppImage, to launch it from Game Mode.
 
@@ -84,6 +96,7 @@ Measured with one drawing and one seed, so take it as good advice and not a prom
 - **Say what you'd see**, not what it means: "her shoulders drop and she looks at the floor", not "she's sad".
 - **Say how it gets to your end drawing**: "she jumps, then lands and waves". The app adds a general sentence about
   ending in the final pose, but you know how she gets there and it doesn't.
+- **Short clips follow the words best.** One or two movements in 1 to 3 seconds, made in one part.
 - **Give each movement at least a second.**
 - **Write the times in** when it matters what happens when: `0-2s: she raises one arm above her head. 2-4s: she
   turns to the left.` `(0:00-0:02)`, `at 3 seconds`, `for the first 2 seconds`, `2 seconds later` and

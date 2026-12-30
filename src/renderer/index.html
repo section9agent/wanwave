@@ -45,7 +45,7 @@
       <p class="hint" id="timingHint">Want something at a set time? Write it like <b>0-2s: she waves. 2-4s: she jumps.</b>
         <span id="sayEnd" hidden>With an end image, say how it gets there too: <b>she jumps, then lands and waves.</b></span></p>
       <div class="timing" id="timingBox" hidden>
-        <div class="timing-head">HOW I READ YOUR TIMINGS</div>
+        <div class="timing-head" id="timingHead">HOW I READ YOUR TIMINGS</div>
         <div id="timingRows"></div>
         <div class="timing-foot"><span id="timingNote"></span> <button class="ghost" id="timingFit" hidden></button></div>
       </div>
@@ -82,7 +82,7 @@
           </select></label>
         <label class="field"><span>Shape</span>
           <select id="shape">
-            <option value="auto">Match start image</option>
+            <option value="auto">Match start image (nothing cut off)</option>
             <option value="landscape">Wide</option>
             <option value="portrait">Tall</option>
             <option value="square">Square</option>
@@ -94,6 +94,7 @@
           </select></label>
       </div>
 
+      <p class="note" id="shapeNote" hidden></p>
       <p class="note" id="pieceNote" hidden></p>
       <div class="row">
         <label class="field grow"><span>Clips longer than 5 seconds</span>

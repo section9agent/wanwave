@@ -33,9 +33,21 @@ assert.deepStrictEqual(check(161, 'auto', 121).map(x => x.frames), [81, 81]);
 for (let f = 5; f <= 241; f += 4) { check(f, 'auto', 81); check(f, 'chain', 61); }
 
 // Sizes
-assert.deepStrictEqual(p.pickSize('480p', 'auto', 1920, 1080), { width: 832, height: 480, shape: 'landscape' });
-assert.deepStrictEqual(p.pickSize('480p', 'auto', 1080, 1920), { width: 480, height: 832, shape: 'portrait' });
-assert.deepStrictEqual(p.pickSize('480p', 'auto', 1000, 1000), { width: 640, height: 640, shape: 'square' });
+// Match start image: the picture's own proportions, saved at its own size, about the chosen number of pixels
+for (const [w, h] of [[1920, 1080], [1600, 1200], [1200, 1600], [2480, 3508], [1080, 2340], [1280, 1024], [1000, 1100], [2048, 858], [300, 200], [90, 60], [500, 500]])
+  for (const tier of ['draft', '360p', '480p', '720p']) for (const step of [16, 32]) {
+    const s = p.pickSize(tier, 'auto', w, h, step), [bw, bh] = p.SIZES[tier].landscape, id = `${w}x${h} ${tier} ${step}: ${JSON.stringify(s)}`;
+    assert.ok(s.width % step === 0 && s.height % step === 0, id);
+    assert.ok(Math.abs(Math.log(s.width / s.height / (w / h))) < 0.04, id);
+    assert.ok(s.width * s.height > bw * bh * 0.7 && s.width * s.height < bw * bh * 1.06, id);
+    assert.deepStrictEqual([s.outWidth, s.outHeight], [w, h], id);
+  }
+assert.deepStrictEqual([p.pickSize('draft', 'auto', 1001, 777)].map(s => [s.outWidth, s.outHeight]), [[1000, 776]], 'video needs even sizes');
+{ const s = p.pickSize('draft', 'auto', 6000, 4000); assert.ok(s.outWidth <= 4096 && s.outWidth % 2 === 0 && s.outHeight % 2 === 0); }
+assert.deepStrictEqual(p.coverCrop(1600, 1200, 1600, 1210, 0.02), { x: 0, y: 0, width: 1600, height: 1200 }, 'nearly the same shape: whole picture');
+assert.ok(p.coverCrop(1920, 1080, 1600, 1200, 0.02).width < 1920, 'another shape is still cropped, not squashed');
+assert.strictEqual(p.tierOf(352, 640), '360p'); assert.strictEqual(p.tierOf(1, 1), null);
+assert.deepStrictEqual(p.pickSize('480p', 'landscape', 1000, 1000), { width: 832, height: 480, shape: 'landscape', outWidth: 832, outHeight: 480 });
 for (const tier of Object.values(p.SIZES)) for (const [w, h] of Object.values(tier)) {
   assert.strictEqual(w % 32, 0); assert.strictEqual(h % 32, 0);
 }
@@ -94,7 +106,6 @@ assert.strictEqual(p.slug('A cat Jumps over the moon!!'), 'a-cat-jumps-over-the-
   assert.deepEqual([...p.flattenOnWhite(Buffer.from([0,0,0,0, 0,0,0,128, 10,20,30,255]))], [255,255,255,255, 127,127,127,255, 10,20,30,255]);
   assert.deepEqual([0,1,2,3,4].map(i => p.shownFrame(i, true)), [0,0,2,2,4]);
   assert.ok(!p.memoryMessage('frames', true).includes('Set Size to 360p'));
-  assert.deepEqual(p.pickSize('720p', 'auto', 1920, 1080), { width: 1280, height: 704, shape: 'landscape' });
 }
 // Brackets in a prompt are volume knobs to the engine, so they go over as plain text
 assert.strictEqual(p.plainText('(0:05-0:10) she says \u201chi\u201d\n\n[loud] BREAK c:\\a'), '\\(0:05-0:10\\) she says "hi" \\[loud\\] break c:\\\\a');
@@ -298,4 +309,26 @@ console.log('plan tests passed');
     'Wan2_2-TI2V-5B-Turbo-Q8_0.gguf': 'Q8_0', 'C:\\models\\x-Q3_K_S.gguf.part': 'Q3_K_S', 'my-model.gguf': null, 'Wan2.1_VAE.safetensors': null };
   for (const [n, q] of Object.entries(names)) assert.strictEqual(quantOf(n), q, n);
   for (const c of Object.values(CATALOG)) for (const q of Object.keys(c.sizes || {})) assert.strictEqual(quantOf(`m-${q}.gguf`), q);
+}
+
+// Long clips without times: the movements are spread over the parts, in order
+{
+  const parts = (prompt, seconds = 10.5, more = {}) => p.planClip({ prompt, seconds, fps: 16, longMode: 'auto', maxPieceFrames: 49, quality: 'fourteen', ...more });
+  const a = parts('She sits down. She covers her face with both hands. Then she stands up and waves.');
+  assert.ok(a.timing.spread && a.pieces.length === 4);
+  assert.strictEqual(a.pieces[0].prompt, 'She sits down.');
+  assert.strictEqual(a.pieces[3].prompt, 'She stands up and waves.');
+  assert.strictEqual(a.pieces.reduce((n, q, i) => n + q.frames - (i ? 1 : 0), 0), a.total);
+  const b = parts('The girl has blue hair. She turns to the cat, then points at it, and then laughs. The camera stays still.');
+  assert.ok(b.pieces.every(q => q.prompt.startsWith('The girl has blue hair. The camera stays still.')));
+  assert.ok(b.pieces[3].prompt.endsWith('She laughs.'));
+  const c = parts('The character is standing in a room. The character slowly raises the sword and then swings it.');
+  assert.ok(c.pieces[0].prompt.includes('standing') && !c.pieces[3].prompt.includes('standing'));
+  assert.ok(/^The character .*swings it\.$/i.test(c.pieces[3].prompt), c.pieces[3].prompt);
+  for (const one of ['The cat jumps off the chair and runs away.', 'A girl walks through the rain', '', 'Hair.', '...'])
+    assert.ok(parts(one).timing === null && parts(one).pieces.every(q => q.prompt === one), one);
+  // One part: the model gets the text as written
+  assert.strictEqual(parts('She sits. Then she waves.', 2).timing, null);
+  assert.ok(!parts('0-5s: She sits. 5-10s: She waves.').timing.spread);
+  console.log('untimed long clip tests passed');
 }

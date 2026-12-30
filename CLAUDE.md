@@ -16,7 +16,7 @@ What its public code shows (constants.py and app.py, read December 2026):
   "WAMU ... WAN2.2_I2V_LIGHTNING" merges (about six; no licence or notes on them). So there is no single
   exact file to match. They are 14B with a few-step speed-up merged in, which is what we use too.
 
-## Where the app is: v1.2.0
+## Where the app is: v1.3.0
 - 14B with first + last drawing is a model choice and the default. 5B Turbo and Standard are still there.
 - Files: jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF, folders high_noise_260412 and low_noise_260412
   (lightx2v's 4-step models, Apache 2.0). No LoRAs needed. Wan **2.1** VAE and taew2_1, not the 2.2 ones.
@@ -33,6 +33,14 @@ What its public code shows (constants.py and app.py, read December 2026):
   peak 5.8 / 7.0 / 9.2 GB on the processor, similar speed. Q2_K is visibly blotchy. Don't recommend it for flat art.
 - It does run on the owner's Windows laptop (they rendered a 10.5 s clip at 352x640, Q2_K, 4 pieces). Not timed yet.
 - NOT timed on the target Vivobook or Deck. tools/prove-14b.ps1 and tools/prove-14b.sh do that in one command.
+
+## Size (changed in 1.3.0)
+- Up to 1.2.0 every picture was cropped to 5:3, 3:5 or 1:1 (4:3 lost 20-27%) and the video was the model's small size.
+- Now "Match start image" (matchSize in plan.js) picks the multiple of 16 (5B: 32) closest to the picture's own
+  proportions with about the chosen size's pixels. The whole picture goes in, squeezed by a few percent at most,
+  and resizeFrame in main.js brings the finished frames to the picture's own size (even numbers, 4096 / 9 MP cap).
+  Pieces and engine files stay at the model's size. The fixed shapes still crop, and the screen says how much.
+- An end image with another shape is cropped to the start image's shape, with a warning.
 
 ## What makes it follow the prompt (measured, 14B Q3_K_S, guidance 1, one drawing, one seed)
 How far the head rises for "jumps high into the air with both feet off the ground":
@@ -58,10 +66,21 @@ How far the head rises for "jumps high into the air with both feet off the groun
   1.4-1.8 s, hand up from 2.1 s. Nothing jumps at the join. Flaws: one eye is off for two frames after the landing,
   and the sky ends about 5% darker than drawn. That was just before ENDS went in; the motion half of the second part
   was run again with it. The old way of splitting was not run for comparison.
+- Long clip WITHOUT times, the app's own code, real model, both halves: "The girl sits down on the floor. Then she
+  covers her face with both hands. Then she stands up and waves.", 3 s in 3 parts of 17 frames, 288x384, same seed.
+  1.2.0 gave every part the whole text: she sat, covered, stood and waved in the first 1 s, then did it over, twice.
+  1.3.0 (spreadMoves in plan.js): sits, covers her face, stands up and waves, once, in order. Flaw: her dress turns
+  into a top and skirt while she sits, and stays that way, since each part starts from the last frame it was given.
 - 14B learned from 16 fps video, 5B from 24. In a 24 fps clip the times are converted to the model's own seconds
   (planTimed, pace). That follows from how they were trained. It hasn't been rendered.
 - The engine's text reader has no line break in its word list, so each one becomes an unknown word (its own code
   says "TODO: nmt-nfkc"). The original turns it into a space, and so does plainText().
+- A second drawing (girl, cat on a chair, 288x384, 17 frames, no end drawing, motion half only, seed 42), plain
+  sentences without times. Guidance 1: "sits down on the floor and covers her face" yes; "turns her head to look at
+  the cat and points at it" yes; "the cat jumps off the chair and runs out of the picture to the right" NO, the cat
+  dissolves on the chair. Guidance 3.5 on the first step only: the cat does leave the chair, but to the left, the
+  pointing is much the same, and the sitting girl's skin turns green. So it stays off.
+  Without the added style sentence the sitting came out much the same.
 - `guidance_schedule` counts steps separately in each half, so guidance can't be raised for the motion half alone
   from the command line. The engine's script mode (`-M dgl`) can do it.
 

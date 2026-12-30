@@ -132,14 +132,26 @@ function loadImage(p) {
   if (img.isEmpty()) throw new Error(`Couldn't open ${path.basename(p)} as a picture (PNG, JPG, WebP or BMP work best)`);
   return img;
 }
-async function prepImage(src, dst, w, h) {
+// whole: { width, height } of the start image when the clip follows its shape. A picture
+// with the same proportions then goes in complete: it is only squeezed to the model's
+// size (a few percent at most), and the finished clip is stretched back.
+async function prepImage(src, dst, w, h, whole) {
   const img = loadImage(src);
   const { width, height } = img.getSize();
-  const crop = plan.coverCrop(width, height, w, h);
+  let crop = plan.coverCrop(width, height, w, h);
+  if (whole) crop = plan.coverCrop(width, height, whole.width, whole.height, 0.02);
   const out = img.crop(crop).resize({ width: w, height: h, quality: 'best' });
   const size = out.getSize();
   const flat = nativeImage.createFromBitmap(plan.flattenOnWhite(out.toBitmap()), size);
   fs.writeFileSync(dst, flat.toPNG());
+}
+
+// The finished frames, at the size of the start image.
+async function resizeFrame(src, dst, w, h) {
+  const img = nativeImage.createFromPath(src);
+  const { width, height } = img.getSize();
+  if (width === w && height === h) fs.copyFileSync(src, dst);
+  else fs.writeFileSync(dst, img.resize({ width: w, height: h, quality: 'best' }).toPNG());
 }
 
 ipcMain.handle('image:info', async (_e, p) => {
@@ -272,7 +284,7 @@ ipcMain.handle('job:start', async (_e, req) => {
     tae: tiny ? st.slots[tiny].path : null,
     jobDir
   };
-  job = new Job(opts, { event: (type, data) => send('job:event', { type, data }), prepImage });
+  job = new Job(opts, { event: (type, data) => send('job:event', { type, data }), prepImage, resizeFrame });
   try {
     const result = await job.run();
     const speed = { frames: result.info.frames, pieces: result.info.pieces.length, seconds: result.info.renderSeconds, size: `${req.width}x${req.height}`, quality: req.quality, steps: req.steps, when: result.info.made };
@@ -292,9 +304,10 @@ ipcMain.handle('preview:prep', async (_e, req) => {
   const dir = path.join(app.getPath('temp'), 'wanwave-preview');
   fs.mkdirSync(dir, { recursive: true });
   const start = path.join(dir, 'start.png');
-  await prepImage(req.startImage, start, req.width, req.height);
+  const whole = plan.wholeOf(req);
+  await prepImage(req.startImage, start, req.width, req.height, whole);
   let end = null;
-  if (req.endImage) { end = path.join(dir, 'end.png'); await prepImage(req.endImage, end, req.width, req.height); }
+  if (req.endImage) { end = path.join(dir, 'end.png'); await prepImage(req.endImage, end, req.width, req.height, whole); }
   return { start, end };
 });
 

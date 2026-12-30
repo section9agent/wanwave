@@ -348,17 +348,45 @@ function planTimed(totalFrames, fps, timing, maxPieceFrames, hasEnd, pace) {
   return { beats, pieces };
 }
 
+// "She sits down. Then she stands up and waves." without any times. Each part of a
+// longer clip starts its own clock, so given the whole text, each would begin with
+// sitting down. The movements are spread evenly over the clip instead. Sentences about
+// how things are ("Her hair is blue.") go to every part. Null for a single movement.
+const SO_THEN = /[\s,;]*(?:\b(?:and|but)\s+)?\b(?:then|next|afterwards?|after\s+(?:that|which|this)|finally)\b[\s,]*/i;
+const AS_IT_IS = /^(?:(?:the|a|an|her|his|their|its|this|it|she|he|they|there|\w+)\s+){1,4}?(?:is|are|has|have|wears?|looks\s+like)\s+(?!(?!standing|sitting|lying|wearing|holding|facing)\w+ing\b)/i;
+// Where someone is at the start stops being true, so only the first movement hears it.
+const AT_FIRST = /\b(?:is|are)\s+(?:standing|sitting|lying|facing|in|on|at|by|near|next\s+to|outside|inside)\b/i;
+function spreadMoves(text, seconds) {
+  let always = [];
+  const moves = [];
+  let start = '';
+  for (const line of String(text || '').split(/\n+/)) for (const s of line.match(/[^.!?]+[.!?]*/g) || []) {
+    if (!/[\p{L}\p{N}]/u.test(s)) continue;
+    const steps = s.split(SO_THEN).map(tidy).filter(Boolean);
+    if (!moves.length && steps.length < 2 && AT_FIRST.test(s)) start = `${start} ${tidy(s)}`.trim();
+    else if (steps.length < 2 && (isClipWide(s) || AS_IT_IS.test(tidy(s)) || !/\s/.test(tidy(s)))) always.push(tidy(s));
+    else moves.push(...steps);
+  }
+  if (moves.length < 2) return null;
+  const each = seconds / moves.length;
+  const beats = moves.map((t, i) => ({ from: i * each, to: (i + 1) * each, text: t }));
+  // "The girl looks up, then smiles": the last one named is the one who does it.
+  for (let i = 1; i < beats.length; i++) beats[i] = carrySubject([beats[i - 1], beats[i]])[1];
+  if (start) beats[0].text = `${start} ${beats[0].text}`;
+  return { always: always.join(' '), beats, spread: true };
+}
+
 // Everything the screen and the engine need to know about how a clip is cut up.
 function planClip(o) {
   const total = framesFor(o.seconds, o.fps);
-  const timing = readTimings(o.prompt, secondsFor(total, o.fps), o.fps);
+  const parts = planPieces(total, o.longMode, o.maxPieceFrames);
+  const timing = readTimings(o.prompt, secondsFor(total, o.fps), o.fps) || (parts.length > 1 ? spreadMoves(o.prompt, secondsFor(total, o.fps)) : null);
   const pace = o.quality ? (o.quality === 'fourteen' ? 16 : 24) : o.fps; // what each model learned from
   if (timing) return { total, timing, ...planTimed(total, o.fps, timing, o.longMode === 'single' ? total : o.maxPieceFrames, !!o.endImage, pace) };
-  return { total, timing, beats: null, pieces: planPieces(total, o.longMode, o.maxPieceFrames).map(p => ({ ...p, prompt: o.prompt || '' })) };
+  return { total, timing, beats: null, pieces: parts.map(p => ({ ...p, prompt: o.prompt || '' })) };
 }
 
-// Pick a 480p-class size from the start image's shape.
-// Sizes are multiples of 32, which Wan 2.2 TI2V needs.
+// The fixed shapes. Multiples of 32, which Wan 2.2 TI2V needs.
 const SIZES = {
   '480p': { landscape: [832, 480], portrait: [480, 832], square: [640, 640] },
   'draft': { landscape: [480, 288], portrait: [288, 480], square: [384, 384] },
@@ -366,7 +394,34 @@ const SIZES = {
   '720p': { landscape: [1280, 704], portrait: [704, 1280], square: [960, 960] }
 };
 
-function pickSize(tier, shape, imgW, imgH) {
+// "Match start image" keeps the picture's own proportions. The model can only draw
+// sizes in steps of 16 (5B: 32), so it gets the closest one with about as many
+// pixels as the chosen size, and the result is saved at the picture's own size.
+// Up to 1.2.0 the picture was cropped to one of the three shapes: 4:3 lost a quarter.
+const MAX_SIDE = 4096; // what H.264 can hold
+function matchSize(tier, imgW, imgH, step) {
+  const [bw, bh] = (SIZES[tier] || SIZES['480p']).landscape;
+  const area = bw * bh;
+  const ratio = imgW / imgH;
+  let best = null;
+  for (let w = step * 6; w <= 2048; w += step) for (const h of [Math.floor(w / ratio / step) * step, Math.ceil(w / ratio / step) * step]) {
+    if (h < step * 6) continue;
+    const size = Math.log((w * h) / area);
+    if (size > 0.05) continue;
+    const cost = Math.abs(Math.log(w / h / ratio)) * 6 + Math.abs(size);
+    if (!best || cost < best.cost) best = { cost, width: w, height: h };
+  }
+  if (!best) return null; // a very long strip
+  const down = Math.min(1, MAX_SIDE / Math.max(imgW, imgH), Math.sqrt(9e6 / (imgW * imgH)));
+  const even = v => Math.max(2, Math.floor(Math.round(v * down) / 2) * 2);
+  return { width: best.width, height: best.height, shape: 'match', outWidth: even(imgW), outHeight: even(imgH) };
+}
+
+function pickSize(tier, shape, imgW, imgH, step = 16) {
+  if ((!shape || shape === 'auto') && imgW && imgH) {
+    const m = matchSize(tier, imgW, imgH, step);
+    if (m) return m;
+  }
   const table = SIZES[tier] || SIZES['480p'];
   let s = shape;
   if (!s || s === 'auto') {
@@ -374,11 +429,21 @@ function pickSize(tier, shape, imgW, imgH) {
     s = r > 1.2 ? 'landscape' : r < 0.83 ? 'portrait' : 'square';
   }
   const [w, h] = table[s] || table.landscape;
-  return { width: w, height: h, shape: s };
+  return { width: w, height: h, shape: s, outWidth: w, outHeight: h };
+}
+
+// The size of the start image, if the clip keeps its proportions.
+const wholeOf = o => (o.shape === 'auto' && o.outWidth ? { width: o.outWidth, height: o.outHeight } : null);
+
+// Which size choice an older clip was made with. New ones have it written down.
+function tierOf(w, h) {
+  return Object.keys(SIZES).find(t => Object.values(SIZES[t]).some(([a, b]) => a === w && b === h)) || null;
 }
 
 // Center "cover" crop: the part of the source image that fills the target shape.
-function coverCrop(srcW, srcH, dstW, dstH) {
+// near: a picture whose proportions are this close to the target is used whole.
+function coverCrop(srcW, srcH, dstW, dstH, near = 0) {
+  if (Math.abs(Math.log((srcW / srcH) / (dstW / dstH))) <= near) return { x: 0, y: 0, width: srcW, height: srcH };
   const target = dstW / dstH;
   const src = srcW / srcH;
   if (src > target) {
@@ -632,7 +697,7 @@ const TWPlanExports = {
   memoryMessage, flattenOnWhite, shownFrame, ANIMATION_STYLE, ANIMATION_NEGATIVE,
   missingMessage,
   plainText, readTimings, planTimed, planClip, HOLD, LAND, ENDS,
-  MAX_SECONDS, schedule14, framesFor, secondsFor, planPieces, pickSize, coverCrop,
+  MAX_SECONDS, schedule14, framesFor, secondsFor, planPieces, pickSize, tierOf, wholeOf, coverCrop,
   buildArgs, parseProgress, trackRun, splitArgs, slug, DEFAULT_NEGATIVE, QUALITY, SIZES
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = TWPlanExports;

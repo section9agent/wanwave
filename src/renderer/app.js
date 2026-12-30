@@ -98,7 +98,7 @@ $('dice').addEventListener('click', () => { $('seed').value = -1; saveForm(); })
 document.querySelectorAll('#tab-make input, #tab-make select, #tab-make textarea').forEach(el => el.addEventListener('change', () => { updateLabels(); saveForm(); }));
 
 function currentSize() {
-  return P.pickSize($('tier').value, $('shape').value, state.start?.width, state.start?.height);
+  return P.pickSize($('tier').value, $('shape').value, state.start?.width, state.start?.height, is14() ? 16 : 32);
 }
 function updateLabels() {
   // Low-memory mode sets these two itself.
@@ -112,10 +112,17 @@ function updateLabels() {
   const { timing, beats, pieces } = P.planClip({ prompt: $('prompt').value, seconds: $('seconds').value, fps, longMode: $('longMode').value, maxPieceFrames: Number($('maxPiece').value), endImage: !!state.end, quality: $('quality').value });
   renderTimings(timing, beats, pieces, fps, secs);
   const size = currentSize();
-  $('frameLabel').textContent = `${frames} frames · ${size.width}×${size.height}` + (pieces.length > 1 ? ` · ${pieces.length} pieces` : '');
+  $('frameLabel').textContent = `${frames} frames · ` + (size.outWidth === size.width && size.outHeight === size.height ? `${size.width}×${size.height}` : `drawn at ${size.width}×${size.height}, saved at ${size.outWidth}×${size.outHeight}`) + (pieces.length > 1 ? ` · ${pieces.length} pieces` : '');
+  // What gets cut off, if anything: a fixed shape, or an end image with other proportions.
+  const target = size.shape === 'match' ? state.start : size;
+  const lost = img => { if (!img || !target) return 0; const c = P.coverCrop(img.width, img.height, target.width, target.height, 0.02); return Math.round(100 * (1 - (c.width * c.height) / (img.width * img.height))); };
+  const cut = [['start', lost(state.start)], ['end', lost(state.end)]].filter(([, n]) => n > 2);
+  $('shapeNote').hidden = !cut.length;
+  $('shapeNote').textContent = cut.map(([which, n]) => `${n}% of your ${which} image gets cut off at the edges to fit.`).join(' ')
+    + (size.shape === 'match' ? ' It has a different shape than your start image. Save both at the same size for a clean match.' : ' Set Shape to Match start image to keep all of it.');
   $('pieceNote').hidden = pieces.length < 2;
   $('pieceNote').textContent = `This will be ${pieces.length} clips joined up. Each one starts from the last frame of the one before, so the picture gets rougher as it goes. For clean art, make short clips with your own drawing at each end.`
-    + (timing ? '' : ' Every one of them gets your whole prompt, so to say what happens when, write the times in.');
+    + (timing ? '' : ' Every one of them gets your whole prompt, so the movement may start over in each. Shorter clips follow the words best.');
   $('go').disabled = state.busy || !state.start;
   $('preview').disabled = state.busy || !state.start;
   renderEstimate(frames, pieces, size);
@@ -131,6 +138,7 @@ function renderTimings(timing, beats, pieces, fps, secs) {
   const lands = state.end && is14();
   $('sayEnd').hidden = !(lands && $('prompt').value.trim());
   if (!timing) return;
+  $('timingHead').textContent = timing.spread ? 'NO TIMES GIVEN, SO I SPREAD YOUR MOVEMENTS OUT EVENLY' : 'HOW I READ YOUR TIMINGS';
   const n = f => String(+(f / fps).toFixed(2));
   const line = (when, what) => {
     const row = document.createElement('div'); row.className = 'timing-row';
@@ -160,6 +168,7 @@ function renderTimings(timing, beats, pieces, fps, secs) {
     want = end;
     note = `Nothing is written after ${+end.toFixed(2)} s, so everything holds still there.`;
   }
+  if (timing.spread && !note) note = 'Want another split? Write the times in, like 0-2s: she waves. 2-4s: she jumps.';
   want = Math.min(P.MAX_SECONDS, Math.ceil(want * 4) / 4);
   $('timingNote').textContent = note;
   $('timingFit').hidden = !want || want === secs;
@@ -199,7 +208,7 @@ function buildRequest() {
   return {
     startImage: state.start.path, endImage: state.end ? state.end.path : null,
     prompt: $('prompt').value.trim(), negative: $('negative').value.trim(),
-    seconds: Number($('seconds').value), fps: Number($('fps').value), width: size.width, height: size.height,
+    seconds: Number($('seconds').value), fps: Number($('fps').value), width: size.width, height: size.height, outWidth: size.outWidth, outHeight: size.outHeight, tier: $('tier').value, shape: $('shape').value,
     quality: $('quality').value, steps: Number($('steps').value), cfg: Number($('cfg').value), shift: $('shift').value.trim(),
     sampler: 'euler', seed, longMode: $('longMode').value, maxPieceFrames: Number($('maxPiece').value),
     decoder: $('decoder').value, device: $('device').value, maxVram: $('maxVram').value ? Number($('maxVram').value) : 0,
@@ -286,7 +295,7 @@ $('go').addEventListener('click', async () => {
       return;
     }
     setProgress(0.9, 'Making the video file');
-    const video = await framesToVideo(r.frames, req.width, req.height, req.fps, r.jobDir, req.onTwos);
+    const video = await framesToVideo(r.frames, req.outWidth, req.outHeight, req.fps, r.jobDir, req.onTwos);
     setProgress(1, 'Done');
     state.lastResult = { ...r, video };
     showResult(r, video, req);
@@ -328,7 +337,7 @@ function showResult(r, video, req) {
   const info = r.info;
   $('resultText').innerHTML = '';
   const t = document.createElement('div');
-  t.textContent = `Done in ${fmt(info.renderSeconds)}. ${info.framesMade} frames, ${info.seconds.toFixed(2)} s at ${info.fps} fps, ${info.width}×${info.height}, seed ${info.seed}. The PNG frames and settings are saved next to the video.`;
+  t.textContent = `Done in ${fmt(info.renderSeconds)}. ${info.framesMade} frames, ${info.seconds.toFixed(2)} s at ${info.fps} fps, ${info.outWidth}×${info.outHeight}, seed ${info.seed}. The PNG frames and settings are saved next to the video.`;
   $('resultText').appendChild(t);
   $('resultBox').hidden = false;
   $('openFolder').onclick = () => tw.show(video);
@@ -356,7 +365,7 @@ $('preview').addEventListener('click', async () => {
     const c = new OffscreenCanvas(req.width, req.height);
     const ctx = c.getContext('2d');
     const out = await encodeVideo({
-      count: frames, width: req.width, height: req.height, fps: req.fps,
+      count: frames, width: req.outWidth, height: req.outHeight, fps: req.fps,
       getFrame: async i => {
         const t = i / (frames - 1);
         const ease = t * t * (3 - 2 * t);
@@ -514,7 +523,7 @@ async function renderHistory() {
     const meta = document.createElement('div'); meta.className = 'meta';
     const b = document.createElement('b'); b.textContent = item.info.prompt || '(no prompt)';
     const s = document.createElement('span');
-    s.textContent = `${(item.info.seconds || 0).toFixed(2)} s · ${item.info.width}×${item.info.height} · ${item.info.quality} · seed ${item.info.seed}` + (item.info.renderSeconds ? ` · took ${fmt(item.info.renderSeconds)}` : ' · not finished');
+    s.textContent = `${(item.info.seconds || 0).toFixed(2)} s · ${item.info.outWidth || item.info.width}×${item.info.outHeight || item.info.height} · ${item.info.quality} · seed ${item.info.seed}` + (item.info.renderSeconds ? ` · took ${fmt(item.info.renderSeconds)}` : ' · not finished');
     meta.append(b, s);
     const act = document.createElement('div'); act.className = 'actions';
     const open = document.createElement('button'); open.className = 'ghost'; open.textContent = 'Open folder'; open.onclick = () => tw.show(item.video || item.dir);
@@ -523,6 +532,8 @@ async function renderHistory() {
       const i = item.info;
       $('prompt').value = i.prompt || ''; $('seconds').value = i.seconds; $('secondsNum').value = i.seconds; $('fps').value = i.fps;
       $('quality').value = i.quality; $('steps').value = i.steps; $('cfg').value = i.cfg; $('shift').value = i.shift || ''; $('seed').value = i.seed;
+      const tier = i.tier || P.tierOf(i.width, i.height); if (tier) $('tier').value = tier;
+      if (i.shape) $('shape').value = i.shape;
       if (i.startImage) await setImage('start', i.startImage).catch(() => {});
       if (i.endImage) await setImage('end', i.endImage).catch(() => {}); else clearImage('end');
       showTab('make'); saveForm();

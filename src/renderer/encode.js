@@ -8,7 +8,9 @@ async function pickCodec(width, height, fps, bitrate) {
     { kind: 'mp4', codec: 'avc1.640028', mux: 'avc' },
     { kind: 'mp4', codec: 'avc1.4d0028', mux: 'avc' },
     { kind: 'mp4', codec: 'avc1.42e028', mux: 'avc' },
-    { kind: 'webm', codec: 'vp09.00.31.08', mux: 'V_VP9' },
+    { kind: 'mp4', codec: 'avc1.640033', mux: 'avc' }, // the ones above stop at 1920×1080
+    { kind: 'mp4', codec: 'avc1.420033', mux: 'avc' },
+    { kind: 'webm', codec: 'vp09.00.51.08', mux: 'V_VP9' },
     { kind: 'webm', codec: 'vp8', mux: 'V_VP8' }
   ];
   for (const t of tries) {
@@ -28,7 +30,7 @@ async function pickCodec(width, height, fps, bitrate) {
 
 // getFrame(i) must return something drawable (ImageBitmap or canvas).
 export async function encodeVideo({ count, width, height, fps, getFrame, onProgress, bitrate }) {
-  const rate = bitrate || Math.round(width * height * fps * 0.6); // generous, so editing later stays clean
+  const rate = bitrate || Math.min(60e6, Math.round(width * height * fps * 0.6)); // generous, so editing later stays clean
   const pick = await pickCodec(width, height, fps, rate);
   let muxer;
   let target;
